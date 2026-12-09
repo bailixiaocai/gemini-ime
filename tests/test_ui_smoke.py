@@ -25,6 +25,10 @@ class TestGeminiUISmoke(unittest.TestCase):
         win = CandidateWindow()
         self.assertIsNotNone(win._portrait_pixmap)
         self.assertFalse(win._portrait_pixmap.isNull(), "cand_portrait sprite should load cleanly")
+        self.assertIsNotNone(win._portrait_zodiac_pixmap)
+        self.assertFalse(win._portrait_zodiac_pixmap.isNull(), "cand_portrait_zodiac sprite should load cleanly")
+        self.assertIsNotNone(win._chibi_zodiac_pixmap)
+        self.assertFalse(win._chibi_zodiac_pixmap.isNull(), "chibi_peek_zodiac sprite should load cleanly")
 
         cands = [
             Candidate(text="大声", consume_len=3),
@@ -32,7 +36,7 @@ class TestGeminiUISmoke(unittest.TestCase):
             Candidate(text="但是", consume_len=3),
         ]
 
-        for theme in ("dark", "light"):
+        for theme in ("dark", "gemini_dark"):
             for layout in ("horizontal", "vertical"):
                 for sprite in ("normal", "excited", "english"):
                     win.set_appearance(theme=theme, layout_mode=layout, animation_enabled=True)
@@ -51,17 +55,27 @@ class TestGeminiUISmoke(unittest.TestCase):
                     win.repaint()
                     self.assertGreater(win.width(), 200)
                     self.assertGreater(win.height(), 80)
+        # Legacy 'light' theme falls back safely to 'dark'
+        win.set_appearance(theme="light")
+        self.assertEqual(win.theme, "dark")
         win.close()
 
     def test_status_bar_and_manager_dialog_crud(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = ConfigManager(os.path.join(tmp, "config.json"))
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write('{"theme": "light"}')
+            cfg = ConfigManager(cfg_path)
+            self.assertEqual(cfg.get("theme"), "dark")
+
             mem = MemoryStore(os.path.join(tmp, "user.db"))
             mem.record_text("dasheng@gmail.com")
 
             bar = MiniStatusBar()
             self.assertIsNotNone(bar._bg_pixmap)
             self.assertFalse(bar._bg_pixmap.isNull())
+            self.assertIsNotNone(bar._bg_zodiac_pixmap)
+            self.assertFalse(bar._bg_zodiac_pixmap.isNull())
             self.assertEqual(bar.width(), 138)
             self.assertEqual(bar.height(), 78)
             bar.update_status(
@@ -69,12 +83,19 @@ class TestGeminiUISmoke(unittest.TestCase):
             )
             bar.repaint()
             bar.update_status(
-                enabled=False, is_chinese=False, cn_punct=False, theme="light", full_width=True
+                enabled=False, is_chinese=False, cn_punct=False, theme="gemini_dark", full_width=True
             )
             bar.repaint()
             bar.close()
 
             dlg = ManagerDialog(cfg, mem)
+            self.assertEqual(dlg.theme_combo.count(), 2)
+            self.assertEqual(dlg.theme_combo.itemData(0), "dark")
+            self.assertEqual(dlg.theme_combo.itemData(1), "gemini_dark")
+            cfg.set("theme", "gemini_dark")
+            dlg.sync_from_config()
+            dlg.apply_theme()
+            self.assertIn("#0B1124", dlg.styleSheet())
             dlg.refresh_memory_table()
             self.assertEqual(dlg.mem_table.rowCount(), 1)
             mem.add_or_update_custom("https://gemini.google.com", kind="url", pinned=True)
@@ -278,8 +299,8 @@ class TestGeminiUISmoke(unittest.TestCase):
         )
         self.assertEqual(len(menu_hits), 1)
 
-        # Expanded state across dark/light themes & horizontal/vertical layouts
-        for theme in ("dark", "light"):
+        # Expanded state across dark/gemini_dark themes & horizontal/vertical layouts
+        for theme in ("dark", "gemini_dark"):
             for layout in ("horizontal", "vertical"):
                 win.set_appearance(theme=theme, layout_mode=layout, animation_enabled=True)
                 win.update_state(

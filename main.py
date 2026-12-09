@@ -13,6 +13,7 @@ from config import (
     DATA_DIR,
     ERROR_LOG_PATH,
     ConfigManager,
+    normalize_theme,
     resolve_resource_path,
 )
 from engine.composer import Composer, ComposerAction
@@ -96,6 +97,7 @@ class GeminiIMEApp:
             on_toggle_theme=self._on_toggle_theme,
             on_open_manager=self.open_manager,
             on_quit=self.quit,
+            on_select_theme=self._on_select_theme,
         )
 
         self.signaler = BridgeSignaler()
@@ -135,6 +137,7 @@ class GeminiIMEApp:
         self.status_bar.toggle_punct_clicked.connect(self._on_toggle_punct)
         self.status_bar.toggle_full_width_clicked.connect(self._on_toggle_full_width)
         self.status_bar.toggle_theme_clicked.connect(self._on_toggle_theme)
+        self.status_bar.theme_selected.connect(self._on_select_theme)
         self.status_bar.toggle_layout_clicked.connect(self._on_toggle_layout)
         self.status_bar.open_manager_clicked.connect(self.open_manager)
         self.status_bar.hide_bar_clicked.connect(self._on_hide_status_bar)
@@ -145,7 +148,7 @@ class GeminiIMEApp:
         )
 
     def _apply_config_to_ui(self) -> None:
-        theme = self.config.get("theme", "dark")
+        theme = normalize_theme(self.config.get("theme", "dark"))
         layout = self.config.get("layout", "horizontal")
         anim = bool(self.config.get("animation_enabled", True))
         sprites = self.config.get("custom_sprites", {})
@@ -224,7 +227,7 @@ class GeminiIMEApp:
 
     def _sync_all_ui(self) -> None:
         self._sync_hook_snapshot()
-        theme = self.config.get("theme", "dark")
+        theme = normalize_theme(self.config.get("theme", "dark"))
         layout = self.config.get("layout", "horizontal")
 
         self.status_bar.update_status(
@@ -392,14 +395,18 @@ class GeminiIMEApp:
         if self.manager_dialog:
             self.manager_dialog.sync_from_config()
 
-    def _on_toggle_theme(self) -> None:
-        cur = self.config.get("theme", "light")
-        nxt = "dark" if cur == "light" else "light"
+    def _on_select_theme(self, theme_key: str) -> None:
+        nxt = normalize_theme(theme_key)
         self.config.set("theme", nxt)
         self._apply_config_to_ui()
         if self.manager_dialog:
             self.manager_dialog.sync_from_config()
             self.manager_dialog.apply_theme()
+
+    def _on_toggle_theme(self) -> None:
+        cur = normalize_theme(self.config.get("theme", "dark"))
+        nxt = "gemini_dark" if cur == "dark" else "dark"
+        self._on_select_theme(nxt)
 
     def _on_hide_status_bar(self) -> None:
         self.config.set("show_status_bar", False)

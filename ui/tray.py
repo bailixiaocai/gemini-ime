@@ -19,6 +19,7 @@ class TrayManager(QSystemTrayIcon):
         on_toggle_theme,
         on_open_manager,
         on_quit,
+        on_select_theme=None,
         parent=None,
     ) -> None:
         ico_path = resolve_resource_path(os.path.join("assets", "gemini.ico"))
@@ -30,7 +31,21 @@ class TrayManager(QSystemTrayIcon):
         self.act_mode = QAction("切换中/英文 (Shift)", self.menu)
         self.act_punct = QAction("切换中/英标点 (Ctrl+.)", self.menu)
         self.act_bar = QAction("显示迷你状态条", self.menu)
-        self.act_theme = QAction("切换深/浅主题", self.menu)
+
+        self.theme_menu = QMenu("切换主题", self.menu)
+        self.act_theme_dark = QAction("粉紫星穹深色（猫娘）", self.theme_menu)
+        self.act_theme_dark.setCheckable(True)
+        self.act_theme_zodiac = QAction("双子座娘·星蓝暗夜", self.theme_menu)
+        self.act_theme_zodiac.setCheckable(True)
+        if on_select_theme is not None:
+            self.act_theme_dark.triggered.connect(lambda: on_select_theme("dark"))
+            self.act_theme_zodiac.triggered.connect(lambda: on_select_theme("gemini_dark"))
+        else:
+            self.act_theme_dark.triggered.connect(on_toggle_theme)
+            self.act_theme_zodiac.triggered.connect(on_toggle_theme)
+        self.theme_menu.addAction(self.act_theme_dark)
+        self.theme_menu.addAction(self.act_theme_zodiac)
+
         self.act_manager = QAction("记忆词库与皮肤设置...", self.menu)
         self.act_quit = QAction("退出 Gemini 输入法", self.menu)
 
@@ -38,7 +53,6 @@ class TrayManager(QSystemTrayIcon):
         self.act_mode.triggered.connect(on_toggle_mode)
         self.act_punct.triggered.connect(on_toggle_punct)
         self.act_bar.triggered.connect(on_toggle_status_bar)
-        self.act_theme.triggered.connect(on_toggle_theme)
         self.act_manager.triggered.connect(on_open_manager)
         self.act_quit.triggered.connect(on_quit)
 
@@ -47,7 +61,7 @@ class TrayManager(QSystemTrayIcon):
         self.menu.addAction(self.act_mode)
         self.menu.addAction(self.act_punct)
         self.menu.addAction(self.act_bar)
-        self.menu.addAction(self.act_theme)
+        self.menu.addMenu(self.theme_menu)
         self.menu.addSeparator()
         self.menu.addAction(self.act_manager)
         self.menu.addSeparator()
@@ -65,6 +79,7 @@ class TrayManager(QSystemTrayIcon):
         self.act_mode.setText(f"当前：{'中文' if is_chinese else '英文'}（点击切换）")
         self.act_punct.setText(f"当前：{'中文标点' if cn_punct else '英文标点'}（点击切换）")
         self.act_bar.setText("隐藏迷你状态条" if bar_visible else "显示迷你状态条")
-        self.act_theme.setText("切到星光浅色" if theme == "dark" else "切到星空深色")
+        self.act_theme_dark.setChecked(theme != "gemini_dark")
+        self.act_theme_zodiac.setChecked(theme == "gemini_dark")
         state_str = "暂停" if not enabled else ("中" if is_chinese else "英")
         self.setToolTip(f"Gemini 智能输入法 [{state_str}]")

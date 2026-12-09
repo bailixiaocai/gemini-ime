@@ -52,8 +52,18 @@ ERROR_LOG_PATH = os.path.join(DATA_DIR, "error.log")
 AUTORUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTORUN_KEY_NAME = "GeminiIME"
 
+VALID_THEMES: tuple[str, ...] = ("dark", "gemini_dark")
+
+
+def normalize_theme(theme: str | None) -> str:
+    """Normalize theme identifier; legacy 'light' or unknown values fall back to 'dark'."""
+    if theme in VALID_THEMES:
+        return str(theme)
+    return "dark"
+
+
 DEFAULT_CONFIG: dict = {
-    "theme": "dark",  # "dark" (Cosmic Dark) | "light" (Sogou crisp style)
+    "theme": "dark",  # "dark" (Cosmic Catgirl Dark) | "gemini_dark" (Gemini Zodiac Starlight Dark)
     "layout": "horizontal",  # "horizontal" | "vertical"
     "animation_enabled": True,
     "english_popup_enabled": True,
@@ -74,9 +84,12 @@ DEFAULT_CONFIG: dict = {
         "avatar": "",
         "status_bg": "",
         "status_bg_dark": "",
+        "status_bg_zodiac": "",
         "cand_portrait": "",
         "cand_portrait_dark": "",
+        "cand_portrait_zodiac": "",
         "chibi_peek": "",
+        "chibi_peek_zodiac": "",
     },
     "ignored_apps": [
         "keepass.exe",
@@ -167,6 +180,7 @@ class ConfigManager:
                 pass
         # Keep autorun synced with actual registry state if file didn't explicitly exist
         self.data["autorun"] = get_autorun()
+        self.data["theme"] = normalize_theme(self.data.get("theme"))
         return self.data
 
     def _merge_dict(self, base: dict, override: dict) -> None:
@@ -190,6 +204,8 @@ class ConfigManager:
         if key == "autorun":
             set_autorun(bool(value))
             self.data["autorun"] = get_autorun()
+        elif key == "theme":
+            self.data["theme"] = normalize_theme(value)
         else:
             self.data[key] = value
         if save_now:

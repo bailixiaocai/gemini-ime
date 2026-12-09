@@ -103,21 +103,29 @@ def detect_dev_repo_dir(base_dir: Optional[str] = None) -> Optional[str]:
 
 
 def launch_github_publish(repo_dir: str, version: str, notes: str = "") -> bool:
-    """Spawn a visible PowerShell console running scripts/publish_github.ps1 -SkipBuild non-blockingly."""
+    """Spawn a visible PowerShell console running scripts/publish_github.ps1 -SkipBuild; auto-close on success."""
     pub_ps1 = os.path.join(os.path.abspath(repo_dir), "scripts", "publish_github.ps1")
     if not os.path.exists(pub_ps1):
         return False
     note_arg = notes.strip() or f"更新至 v{version}"
     ps_cmd = (
+        "try { "
         f"& {_ps_quote(pub_ps1)} "
         f"-Version {_ps_quote(version)} "
         f"-Notes {_ps_quote(note_arg)} "
-        "-SkipBuild -NoPause"
+        "-SkipBuild -NoPause; "
+        "if ($LASTEXITCODE -ne 0) { throw \"Publish exited with code $LASTEXITCODE\" }; "
+        "Write-Host '发布成功，3 秒后自动关闭窗口...' -ForegroundColor Green; "
+        "Start-Sleep -Seconds 3 "
+        "} catch { "
+        "Write-Host $_ -ForegroundColor Red; "
+        "Read-Host '发布失败，按回车键关闭窗口' | Out-Null "
+        "}"
     )
     encoded = base64.b64encode(ps_cmd.encode("utf-16-le")).decode("ascii")
     try:
         subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-EncodedCommand", encoded],
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
             cwd=os.path.abspath(repo_dir),
             creationflags=subprocess.CREATE_NEW_CONSOLE,
         )

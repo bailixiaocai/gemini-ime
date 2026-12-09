@@ -34,6 +34,7 @@ from config import (
     BASE_DIR,
     DATA_DIR,
     ConfigManager,
+    normalize_theme,
     resolve_resource_path,
     resolve_sprite_path,
 )
@@ -74,20 +75,20 @@ QPushButton#dangerBtn { background: #4C1D2F; border-color: #9F1239; color: #FECD
 QCheckBox { spacing: 8px; }
 """
 
-LIGHT_QSS = """
-QDialog { background-color: #FCF7FF; color: #24183E; font-family: "Microsoft YaHei UI"; }
-QTabWidget::pane { border: 1px solid #E9D5FF; border-radius: 10px; background: #FFFFFF; padding: 8px; }
-QTabBar::tab { background: #F3E8FF; color: #6B21A8; padding: 8px 18px; margin-right: 4px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
-QTabBar::tab:selected { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #7C3AED, stop:1 #EC4899); color: #FFFFFF; font-weight: bold; }
-QGroupBox { border: 1px solid #E9D5FF; border-radius: 8px; margin-top: 10px; padding-top: 12px; font-weight: bold; color: #7E22CE; }
+ZODIAC_DARK_QSS = """
+QDialog { background-color: #0B1124; color: #E8F2FF; font-family: "Microsoft YaHei UI"; }
+QTabWidget::pane { border: 1px solid #2A4378; border-radius: 10px; background: #101936; padding: 8px; }
+QTabBar::tab { background: #152246; color: #93C5FD; padding: 8px 18px; margin-right: 4px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #2563EB, stop:1 #6366F1); color: #FFFFFF; font-weight: bold; }
+QGroupBox { border: 1px solid #2A4378; border-radius: 8px; margin-top: 10px; padding-top: 12px; font-weight: bold; color: #7DD3FC; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
-QLineEdit, QComboBox, QPlainTextEdit { background: #FAF5FF; color: #24183E; border: 1px solid #D8B4FE; border-radius: 6px; padding: 5px 8px; }
-QTableWidget { background: #FFFFFF; color: #24183E; gridline-color: #F3E8FF; border: 1px solid #E9D5FF; border-radius: 6px; selection-background-color: #F3E8FF; selection-color: #4C1D95; }
-QHeaderView::section { background: #FAF5FF; color: #6B21A8; border: none; padding: 6px; font-weight: bold; }
-QPushButton { background: #F3E8FF; color: #4C1D95; border: 1px solid #D8B4FE; border-radius: 6px; padding: 6px 12px; }
-QPushButton:hover { background: #E9D5FF; border-color: #A855F7; }
-QPushButton#primaryBtn { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #7C3AED, stop:1 #EC4899); border: none; color: #FFFFFF; font-weight: bold; }
-QPushButton#dangerBtn { background: #FFE4E6; border-color: #FDA4AF; color: #9F1239; }
+QLineEdit, QComboBox, QPlainTextEdit { background: #090F22; color: #E8F2FF; border: 1px solid #35528F; border-radius: 6px; padding: 5px 8px; }
+QTableWidget { background: #090F22; color: #E8F2FF; gridline-color: #1A2B54; border: 1px solid #2A4378; border-radius: 6px; selection-background-color: #1D4ED8; }
+QHeaderView::section { background: #152246; color: #FDE68A; border: none; padding: 6px; font-weight: bold; }
+QPushButton { background: #17254C; color: #E8F2FF; border: 1px solid #35528F; border-radius: 6px; padding: 6px 12px; }
+QPushButton:hover { background: #1F3266; border-color: #7DD3FC; }
+QPushButton#primaryBtn { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #2563EB, stop:1 #7C3AED); border: none; color: #FFFFFF; font-weight: bold; }
+QPushButton#dangerBtn { background: #3F192B; border-color: #9F1239; color: #FECDD3; }
 QCheckBox { spacing: 8px; }
 """
 
@@ -151,8 +152,8 @@ class ManagerDialog(QDialog):
         self.sync_from_config()
 
     def apply_theme(self) -> None:
-        theme = self.config.get("theme", "dark")
-        self.setStyleSheet(LIGHT_QSS if theme == "light" else DARK_QSS)
+        theme = normalize_theme(self.config.get("theme", "dark"))
+        self.setStyleSheet(ZODIAC_DARK_QSS if theme == "gemini_dark" else DARK_QSS)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -320,8 +321,8 @@ class ManagerDialog(QDialog):
         form = QFormLayout(style_group)
 
         self.theme_combo = QComboBox()
-        self.theme_combo.addItem("粉紫星穹深色 (Cosmic Dark)", "dark")
-        self.theme_combo.addItem("搜狗清透浅色 (Sogou Light)", "light")
+        self.theme_combo.addItem("粉紫星穹深色（猫娘）", "dark")
+        self.theme_combo.addItem("双子座娘·星蓝暗夜", "gemini_dark")
 
         self.layout_combo = QComboBox()
         self.layout_combo.addItem("横排候选栏（搜狗风格）", "horizontal")
@@ -376,10 +377,12 @@ class ManagerDialog(QDialog):
 
     def _refresh_sprite_previews(self) -> None:
         custom = self.config.get("custom_sprites", {})
-        theme = self.config.get("theme", "dark")
+        theme = normalize_theme(self.config.get("theme", "dark"))
         for state, lbl in self._sprite_previews.items():
             lookup_state = state
-            if theme == "dark" and state in ("cand_portrait", "status_bg") and not (custom.get(state) or "").strip():
+            if theme == "gemini_dark" and state in ("cand_portrait", "status_bg") and not (custom.get(state) or "").strip():
+                lookup_state = f"{state}_zodiac"
+            elif theme == "dark" and state in ("cand_portrait", "status_bg") and not (custom.get(state) or "").strip():
                 lookup_state = f"{state}_dark"
             path = resolve_sprite_path(lookup_state, custom)
             if (not path or not os.path.exists(path)) and lookup_state != state:
@@ -417,6 +420,7 @@ class ManagerDialog(QDialog):
         self.config.set("theme", self.theme_combo.currentData(), save_now=False)
         self.config.set("layout", self.layout_combo.currentData(), save_now=False)
         self.config.set("animation_enabled", self.anim_check.isChecked(), save_now=True)
+        self._refresh_sprite_previews()
         self.apply_theme()
         self.settings_applied.emit()
 
@@ -713,7 +717,7 @@ class ManagerDialog(QDialog):
         QMessageBox.information(self, "已保存", "设置已保存并立即生效。")
 
     def sync_from_config(self) -> None:
-        idx_t = self.theme_combo.findData(self.config.get("theme", "dark"))
+        idx_t = self.theme_combo.findData(normalize_theme(self.config.get("theme", "dark")))
         if idx_t >= 0:
             self.theme_combo.setCurrentIndex(idx_t)
         idx_l = self.layout_combo.findData(self.config.get("layout", "horizontal"))

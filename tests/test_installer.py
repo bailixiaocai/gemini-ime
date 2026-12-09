@@ -181,6 +181,32 @@ class TestGeminiInstaller(unittest.TestCase):
         self.assertFalse(win_user.dev_sync_box.isVisible())
         win_user.close()
 
+    def test_launch_github_publish_auto_closes_on_success(self) -> None:
+        import base64
+        from unittest.mock import patch
+
+        from installer.installer_core import launch_github_publish
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        captured: dict = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return None
+
+        with patch("installer.installer_core.subprocess.Popen", side_effect=fake_popen):
+            ok = launch_github_publish(root, "4.2.2", "测试发布")
+
+        self.assertTrue(ok)
+        cmd = captured["cmd"]
+        self.assertNotIn("-NoExit", cmd)
+        enc_idx = cmd.index("-EncodedCommand") + 1
+        decoded = base64.b64decode(cmd[enc_idx]).decode("utf-16-le")
+        self.assertIn("Start-Sleep", decoded)
+        self.assertIn("catch", decoded)
+        self.assertIn("Read-Host", decoded)
+
 
 if __name__ == "__main__":
     unittest.main()

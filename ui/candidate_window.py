@@ -20,7 +20,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QMenu, QWidget
 
-from config import resolve_sprite_path
+from config import normalize_theme, resolve_sprite_path
 from engine.composer import Candidate
 from ui.win32_window import apply_no_activate_style, handle_no_activate_native_event
 
@@ -118,7 +118,9 @@ class CandidateWindow(QWidget):
 
         self._portrait_pixmap: Optional[QPixmap] = None
         self._portrait_dark_pixmap: Optional[QPixmap] = None
+        self._portrait_zodiac_pixmap: Optional[QPixmap] = None
         self._chibi_pixmap: Optional[QPixmap] = None
+        self._chibi_zodiac_pixmap: Optional[QPixmap] = None
         self._movies: dict[str, QMovie] = {}
         self._active_movie: Optional[QMovie] = None
         self._chibi_movie: Optional[QMovie] = None
@@ -163,7 +165,9 @@ class CandidateWindow(QWidget):
             self.custom_sprites = dict(custom_sprites)
         self._portrait_pixmap = None
         self._portrait_dark_pixmap = None
+        self._portrait_zodiac_pixmap = None
         self._chibi_pixmap = None
+        self._chibi_zodiac_pixmap = None
         for m in self._movies.values():
             m.stop()
         self._movies.clear()
@@ -191,6 +195,12 @@ class CandidateWindow(QWidget):
             if not dpm.isNull():
                 self._portrait_dark_pixmap = dpm
 
+        p_zodiac_path = resolve_sprite_path("cand_portrait_zodiac", self.custom_sprites)
+        if p_zodiac_path and os.path.exists(p_zodiac_path):
+            zpm = QPixmap(p_zodiac_path)
+            if not zpm.isNull():
+                self._portrait_zodiac_pixmap = zpm
+
         chibi_path = resolve_sprite_path("chibi_peek", self.custom_sprites)
         if chibi_path and os.path.exists(chibi_path):
             if chibi_path.lower().endswith(".gif"):
@@ -202,6 +212,12 @@ class CandidateWindow(QWidget):
                 cpm = QPixmap(chibi_path)
                 if not cpm.isNull():
                     self._chibi_pixmap = cpm
+
+        chibi_zodiac_path = resolve_sprite_path("chibi_peek_zodiac", self.custom_sprites)
+        if chibi_zodiac_path and os.path.exists(chibi_zodiac_path):
+            czpm = QPixmap(chibi_zodiac_path)
+            if not czpm.isNull():
+                self._chibi_zodiac_pixmap = czpm
         self.update()
 
     def set_appearance(
@@ -210,8 +226,8 @@ class CandidateWindow(QWidget):
         layout_mode: Optional[str] = None,
         animation_enabled: Optional[bool] = None,
     ) -> None:
-        if theme in ("dark", "light"):
-            self.theme = theme
+        if theme is not None:
+            self.theme = normalize_theme(theme)
         if layout_mode in ("horizontal", "vertical"):
             self.layout_mode = layout_mode
         if animation_enabled is not None:
@@ -576,57 +592,58 @@ class CandidateWindow(QWidget):
         self.move(int(x), int(y))
 
     def _palette(self) -> dict[str, QColor]:
-        if self.theme == "dark":
+        if self.theme == "gemini_dark":
+            # Cold starry-blue night theme inspired by the Gemini Zodiac Goddess artwork
             return {
-                "frame1": QColor(44, 34, 88, 250),
-                "frame2": QColor(88, 50, 142, 250),
-                "border": QColor(186, 148, 255, 195),
-                "inner_bg": QColor(20, 17, 40, 250),
-                "banner_l": QColor(20, 17, 40, 250),
-                "banner_m": QColor(34, 28, 68, 240),
-                "banner_r": QColor(40, 31, 78, 228),
-                "tray_bg": QColor(17, 15, 34, 248),
-                "star1": QColor(253, 224, 71, 225),
-                "star2": QColor(244, 114, 182, 215),
-                "locked": QColor(249, 168, 212),
-                "query": QColor(147, 197, 253),
-                "caret": QColor(216, 180, 254),
-                "cand_sel": QColor(147, 197, 253),
-                "cand_text": QColor(238, 242, 255),
-                "num_text": QColor(148, 160, 206),
-                "hover_bg": QColor(255, 255, 255, 24),
-                "sel_bg": QColor(139, 92, 246, 68),
-                "mem_bg1": QColor(236, 72, 153),
-                "mem_bg2": QColor(139, 92, 246),
-                "divider": QColor(167, 139, 250, 110),
-                "ctrl": QColor(172, 188, 242),
-                "ctrl_dim": QColor(84, 92, 130),
+                "frame1": QColor(13, 21, 50, 252),
+                "frame2": QColor(30, 44, 98, 252),
+                "border": QColor(125, 211, 252, 195),
+                "inner_bg": QColor(9, 15, 36, 252),
+                "banner_l": QColor(10, 16, 38, 252),
+                "banner_m": QColor(18, 30, 68, 245),
+                "banner_r": QColor(28, 44, 94, 236),
+                "tray_bg": QColor(8, 13, 32, 250),
+                "star1": QColor(125, 211, 252, 235),
+                "star2": QColor(253, 230, 138, 215),
+                "constellation": QColor(125, 211, 252, 72),
+                "locked": QColor(196, 181, 253),
+                "query": QColor(125, 211, 252),
+                "caret": QColor(186, 230, 253),
+                "cand_sel": QColor(125, 211, 252),
+                "cand_text": QColor(232, 242, 255),
+                "num_text": QColor(126, 152, 198),
+                "hover_bg": QColor(125, 211, 252, 26),
+                "sel_bg": QColor(56, 189, 248, 56),
+                "mem_bg1": QColor(56, 189, 248),
+                "mem_bg2": QColor(129, 140, 248),
+                "divider": QColor(125, 211, 252, 105),
+                "ctrl": QColor(165, 206, 252),
+                "ctrl_dim": QColor(70, 88, 128),
             }
-        # Sogou Figure 1 light theme + dreamy Gemini catgirl upper banner
         return {
-            "frame1": QColor(164, 188, 242, 245),
-            "frame2": QColor(198, 178, 246, 245),
-            "border": QColor(156, 176, 232, 220),
-            "inner_bg": QColor(255, 255, 255, 252),
-            "banner_l": QColor(255, 255, 255, 250),
-            "banner_m": QColor(235, 240, 255, 232),
-            "banner_r": QColor(188, 198, 248, 182),
-            "tray_bg": QColor(255, 255, 255, 244),
-            "star1": QColor(129, 140, 248, 175),
-            "star2": QColor(244, 114, 182, 165),
-            "locked": QColor(42, 68, 140),
-            "query": QColor(74, 125, 218),
-            "caret": QColor(88, 134, 224),
-            "cand_sel": QColor(56, 106, 212),
-            "cand_text": QColor(44, 52, 74),
-            "num_text": QColor(120, 132, 162),
-            "hover_bg": QColor(74, 125, 218, 22),
-            "sel_bg": QColor(74, 125, 218, 24),
+            "frame1": QColor(44, 34, 88, 250),
+            "frame2": QColor(88, 50, 142, 250),
+            "border": QColor(186, 148, 255, 195),
+            "inner_bg": QColor(20, 17, 40, 250),
+            "banner_l": QColor(20, 17, 40, 250),
+            "banner_m": QColor(34, 28, 68, 240),
+            "banner_r": QColor(40, 31, 78, 228),
+            "tray_bg": QColor(17, 15, 34, 248),
+            "star1": QColor(253, 224, 71, 225),
+            "star2": QColor(244, 114, 182, 215),
+            "locked": QColor(249, 168, 212),
+            "query": QColor(147, 197, 253),
+            "caret": QColor(216, 180, 254),
+            "cand_sel": QColor(147, 197, 253),
+            "cand_text": QColor(238, 242, 255),
+            "num_text": QColor(148, 160, 206),
+            "hover_bg": QColor(255, 255, 255, 24),
+            "sel_bg": QColor(139, 92, 246, 68),
             "mem_bg1": QColor(236, 72, 153),
-            "mem_bg2": QColor(124, 58, 237),
-            "divider": QColor(186, 198, 242, 210),
-            "ctrl": QColor(132, 160, 224),
-            "ctrl_dim": QColor(196, 208, 236),
+            "mem_bg2": QColor(139, 92, 246),
+            "divider": QColor(167, 139, 250, 110),
+            "ctrl": QColor(172, 188, 242),
+            "ctrl_dim": QColor(84, 92, 130),
         }
 
     def paintEvent(self, event) -> None:
@@ -655,26 +672,48 @@ class CandidateWindow(QWidget):
         fg.setColorAt(1.0, pal["frame2"])
         p.fillRect(outer_rect, fg)
 
-        # Right-side seamless catgirl portrait (use dark cosmic portrait in dark mode unless custom override)
+        # Right-side seamless portrait (select dark catgirl or zodiac goddess unless custom override)
         pr = self._portrait_rect.translated(ox, oy)
         has_custom_portrait = bool((self.custom_sprites.get("cand_portrait") or "").strip())
-        if self.theme == "dark" and not has_custom_portrait and self._portrait_dark_pixmap and not self._portrait_dark_pixmap.isNull():
+        if (
+            self.theme == "gemini_dark"
+            and not has_custom_portrait
+            and self._portrait_zodiac_pixmap
+            and not self._portrait_zodiac_pixmap.isNull()
+        ):
+            pm = self._portrait_zodiac_pixmap
+        elif (
+            self.theme == "dark"
+            and not has_custom_portrait
+            and self._portrait_dark_pixmap
+            and not self._portrait_dark_pixmap.isNull()
+        ):
             pm = self._portrait_dark_pixmap
         else:
             pm = self._active_movie.currentPixmap() if self._active_movie else self._portrait_pixmap
         if pm and not pm.isNull():
-            scaled = pm.scaled(
-                pr.size().toSize(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            sx = max(0, (scaled.width() - int(pr.width())) // 2)
-            sy = max(0, (scaled.height() - int(pr.height())) // 2)
-            p.drawPixmap(int(pr.left()), int(pr.top()), scaled, sx, sy, int(pr.width()), int(pr.height()))
+            sw = float(pm.width())
+            sh = float(pm.height())
+            tw = max(1.0, float(pr.width()))
+            th = max(1.0, float(pr.height()))
+            if (sw / max(1.0, sh)) > (tw / th):
+                crop_h = sh
+                crop_w = sh * (tw / th)
+                sx = (sw - crop_w) / 2.0
+                sy = 0.0
+            else:
+                crop_w = sw
+                crop_h = sw * (th / tw)
+                sx = 0.0
+                sy = (sh - crop_h) / 2.0
+            p.drawPixmap(pr, pm, QRectF(sx, sy, crop_w, crop_h))
 
         # Subtle sparkle indicator when memory hit or EN badge in English mode
         if self._sprite_state == "excited":
-            draw_gemini_star(p, pr.right() - 14, pr.top() + 14, 7.0, QColor(253, 224, 71), QColor(244, 114, 182))
+            if self.theme == "gemini_dark":
+                draw_gemini_star(p, pr.right() - 14, pr.top() + 14, 7.0, QColor(125, 211, 252), QColor(253, 230, 138))
+            else:
+                draw_gemini_star(p, pr.right() - 14, pr.top() + 14, 7.0, QColor(253, 224, 71), QColor(244, 114, 182))
         elif self._sprite_state == "english":
             en_pill = QRectF(pr.right() - 28, pr.bottom() - 20, 24, 15)
             p.setPen(Qt.PenStyle.NoPen)
@@ -747,7 +786,16 @@ class CandidateWindow(QWidget):
         # Smart avoidance zone on the upper-right blank banner area
         text_end_x = qx + 8.0
         avail_w = (inner.right() - 8.0) - text_end_x
-        chibi_pm = self._chibi_movie.currentPixmap() if self._chibi_movie else self._chibi_pixmap
+        has_custom_chibi = bool((self.custom_sprites.get("chibi_peek") or "").strip())
+        if (
+            self.theme == "gemini_dark"
+            and not has_custom_chibi
+            and self._chibi_zodiac_pixmap
+            and not self._chibi_zodiac_pixmap.isNull()
+        ):
+            chibi_pm = self._chibi_zodiac_pixmap
+        else:
+            chibi_pm = self._chibi_movie.currentPixmap() if self._chibi_movie else self._chibi_pixmap
         chibi_box: Optional[QRectF] = None
 
         if chibi_pm and not chibi_pm.isNull():
@@ -769,24 +817,54 @@ class CandidateWindow(QWidget):
                 p.save()
                 p.setClipPath(outer_clip)
                 p.setOpacity(chibi_alpha)
-                scaled_chibi = chibi_pm.scaled(
-                    int(chibi_w * 2),
-                    int(chibi_h * 2),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
+                p.drawPixmap(
+                    QRectF(chibi_x, chibi_y, chibi_w, chibi_h),
+                    chibi_pm,
+                    QRectF(0.0, 0.0, float(chibi_pm.width()), float(chibi_pm.height())),
                 )
-                p.drawPixmap(QRectF(chibi_x, chibi_y, chibi_w, chibi_h), scaled_chibi, QRectF(scaled_chibi.rect()))
 
-                # Excited memory-hit golden & pink sparkles around chibi
+                # Excited memory-hit sparkles around chibi
                 if self._sprite_state == "excited":
-                    gold = QColor(253, 224, 71, 240)
-                    pink = QColor(244, 114, 182, 235)
+                    if self.theme == "gemini_dark":
+                        s_c1 = QColor(125, 211, 252, 240)
+                        s_c2 = QColor(253, 230, 138, 225)
+                    else:
+                        s_c1 = QColor(253, 224, 71, 240)
+                        s_c2 = QColor(244, 114, 182, 235)
                     if chibi_x - 10.0 > text_end_x + 4.0:
-                        draw_gemini_star(p, chibi_x - 7.0, inner.top() + 11.0, 5.2, gold, pink)
+                        draw_gemini_star(p, chibi_x - 7.0, inner.top() + 11.0, 5.2, s_c1, s_c2)
                     if chibi_x + chibi_w + 9.0 < inner.right() - 4.0:
-                        draw_gemini_star(p, chibi_x + chibi_w + 6.0, inner.top() + 13.0, 5.8, pink, gold)
+                        draw_gemini_star(p, chibi_x + chibi_w + 6.0, inner.top() + 13.0, 5.8, s_c2, s_c1)
                     if chibi_x - 16.0 > text_end_x + 4.0:
-                        draw_gemini_star(p, chibi_x - 15.0, inner.top() + 23.0, 3.6, pink, gold)
+                        draw_gemini_star(p, chibi_x - 15.0, inner.top() + 23.0, 3.6, s_c2, s_c1)
+                p.restore()
+
+        # Subtle constellation line decoration in Gemini Zodiac dark mode (open left-center banner area)
+        if self.theme == "gemini_dark" and avail_w >= 80.0:
+            c_pts = [
+                (text_end_x + avail_w * 0.14, inner.top() + 18.0),
+                (text_end_x + avail_w * 0.25, inner.top() + 10.0),
+                (text_end_x + avail_w * 0.34, inner.top() + 22.0),
+                (text_end_x + avail_w * 0.42, inner.top() + 13.0),
+            ]
+            if all(
+                (px_c > text_end_x + 4.0 and px_c < inner.right() - 6.0)
+                and (chibi_box is None or not chibi_box.adjusted(-8, -4, 8, 4).contains(px_c, py_c))
+                for px_c, py_c in c_pts
+            ):
+                p.save()
+                p.setPen(QPen(pal.get("constellation", QColor(125, 211, 252, 72)), 0.9))
+                for i in range(len(c_pts) - 1):
+                    p.drawLine(
+                        int(c_pts[i][0]),
+                        int(c_pts[i][1]),
+                        int(c_pts[i + 1][0]),
+                        int(c_pts[i + 1][1]),
+                    )
+                p.setPen(Qt.PenStyle.NoPen)
+                for idx_pt, (px_c, py_c) in enumerate(c_pts):
+                    p.setBrush(pal["star2"] if idx_pt == 1 else pal["star1"])
+                    p.drawEllipse(QRectF(px_c - 1.5, py_c - 1.5, 3.0, 3.0))
                 p.restore()
 
         # Subtle decorative Gemini mini sparkles in open banner whitespace (avoiding text & chibi)

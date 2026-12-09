@@ -17,7 +17,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QMenu, QWidget
 
-from config import resolve_sprite_path
+from config import normalize_theme, resolve_sprite_path
 from ui.win32_window import apply_no_activate_style, handle_no_activate_native_event
 
 
@@ -28,6 +28,7 @@ class MiniStatusBar(QWidget):
     toggle_punct_clicked = pyqtSignal()
     toggle_full_width_clicked = pyqtSignal()
     toggle_theme_clicked = pyqtSignal()
+    theme_selected = pyqtSignal(str)
     toggle_layout_clicked = pyqtSignal()
     open_manager_clicked = pyqtSignal()
     hide_bar_clicked = pyqtSignal()
@@ -57,6 +58,7 @@ class MiniStatusBar(QWidget):
 
         self._bg_pixmap: Optional[QPixmap] = None
         self._bg_dark_pixmap: Optional[QPixmap] = None
+        self._bg_zodiac_pixmap: Optional[QPixmap] = None
         self._hover_btn: str = ""
         self._drag_origin: Optional[QPoint] = None
         self._drag_moved: bool = False
@@ -91,6 +93,7 @@ class MiniStatusBar(QWidget):
             self.custom_sprites = dict(custom_sprites)
         self._bg_pixmap = None
         self._bg_dark_pixmap = None
+        self._bg_zodiac_pixmap = None
         path = resolve_sprite_path("status_bg", self.custom_sprites)
         if not path or not os.path.exists(path):
             path = resolve_sprite_path("avatar", self.custom_sprites)
@@ -104,6 +107,12 @@ class MiniStatusBar(QWidget):
             dpm = QPixmap(dark_path)
             if not dpm.isNull():
                 self._bg_dark_pixmap = dpm
+
+        zodiac_path = resolve_sprite_path("status_bg_zodiac", self.custom_sprites)
+        if zodiac_path and os.path.exists(zodiac_path):
+            zpm = QPixmap(zodiac_path)
+            if not zpm.isNull():
+                self._bg_zodiac_pixmap = zpm
         self.update()
 
     def set_default_position(self) -> None:
@@ -139,7 +148,7 @@ class MiniStatusBar(QWidget):
         self.enabled = enabled
         self.is_chinese = is_chinese
         self.cn_punct = cn_punct
-        self.theme = theme
+        self.theme = normalize_theme(theme)
         self.full_width = full_width
         self.layout_mode = layout_mode
         self.update()
@@ -203,54 +212,92 @@ class MiniStatusBar(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(card_rect, 9.0, 9.0)
 
-        is_dark = self.theme == "dark"
+        is_zodiac = self.theme == "gemini_dark"
         has_custom_bg = bool((self.custom_sprites.get("status_bg") or "").strip())
-        active_bg = (
-            self._bg_dark_pixmap
-            if (is_dark and not has_custom_bg and self._bg_dark_pixmap and not self._bg_dark_pixmap.isNull())
-            else self._bg_pixmap
-        )
+        if is_zodiac and not has_custom_bg and self._bg_zodiac_pixmap and not self._bg_zodiac_pixmap.isNull():
+            active_bg = self._bg_zodiac_pixmap
+        elif not is_zodiac and not has_custom_bg and self._bg_dark_pixmap and not self._bg_dark_pixmap.isNull():
+            active_bg = self._bg_dark_pixmap
+        else:
+            active_bg = self._bg_pixmap
 
         p.save()
         p.setClipPath(clip)
         if active_bg and not active_bg.isNull():
-            scaled = active_bg.scaled(
-                self.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+            sw = float(active_bg.width())
+            sh = float(active_bg.height())
+            tw = max(1.0, float(self.width()))
+            th = max(1.0, float(self.height()))
+            if (sw / max(1.0, sh)) > (tw / th):
+                crop_h = sh
+                crop_w = sh * (tw / th)
+                sx = (sw - crop_w) / 2.0
+                sy = 0.0
+            else:
+                crop_w = sw
+                crop_h = sw * (th / tw)
+                sx = 0.0
+                sy = (sh - crop_h) / 2.0
             if not self.enabled:
                 p.setOpacity(0.55)
-            p.drawPixmap(0, 0, scaled)
+            p.drawPixmap(
+                QRectF(0.0, 0.0, tw, th),
+                active_bg,
+                QRectF(sx, sy, crop_w, crop_h),
+            )
         else:
             grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomRight())
-            if is_dark:
+            if is_zodiac:
+                grad.setColorAt(0.0, QColor(10, 17, 40))
+                grad.setColorAt(1.0, QColor(24, 41, 90))
+            else:
                 grad.setColorAt(0.0, QColor(24, 20, 52))
                 grad.setColorAt(1.0, QColor(42, 28, 78))
-            else:
-                grad.setColorAt(0.0, QColor(122, 134, 206))
-                grad.setColorAt(1.0, QColor(74, 82, 148))
             p.fillRect(card_rect, grad)
 
-        # Antialiased cosmic micro-stars overlay in dark mode
-        if is_dark:
-            for sx, sy, sr, scol in (
+        # Antialiased cosmic micro-stars overlay
+        star_specs = (
+            (
+                (67.0, 12.0, 3.6, QColor(125, 211, 252, 225)),
+                (128.0, 13.0, 3.4, QColor(253, 230, 138, 215)),
+            )
+            if is_zodiac
+            else (
                 (67.0, 12.0, 3.6, QColor(253, 224, 71, 215)),
                 (128.0, 13.0, 3.4, QColor(244, 114, 182, 205)),
-            ):
-                sp = QPainterPath()
-                ir = sr * 0.34
-                sp.moveTo(sx, sy - sr)
-                sp.quadTo(sx + ir * 0.45, sy - ir * 0.45, sx + sr, sy)
-                sp.quadTo(sx + ir * 0.45, sy + ir * 0.45, sx, sy + sr)
-                sp.quadTo(sx - ir * 0.45, sy + ir * 0.45, sx - sr, sy)
-                sp.quadTo(sx - ir * 0.45, sy - ir * 0.45, sx, sy - sr)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(scol)
-                p.drawPath(sp)
+            )
+        )
+        for sx, sy, sr, scol in star_specs:
+            sp = QPainterPath()
+            ir = sr * 0.34
+            sp.moveTo(sx, sy - sr)
+            sp.quadTo(sx + ir * 0.45, sy - ir * 0.45, sx + sr, sy)
+            sp.quadTo(sx + ir * 0.45, sy + ir * 0.45, sx, sy + sr)
+            sp.quadTo(sx - ir * 0.45, sy + ir * 0.45, sx - sr, sy)
+            sp.quadTo(sx - ir * 0.45, sy - ir * 0.45, sx, sy - sr)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(scol)
+            p.drawPath(sp)
         p.restore()
 
-        if is_dark:
+        if is_zodiac:
+            # Cold starry-blue border & frosted deep-navy glass 2x2 grid
+            p.setPen(QPen(QColor(125, 211, 252, 185), 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(card_rect, 9.0, 9.0)
+
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(56, 189, 248, 62))
+            p.drawRoundedRect(self._outer_grid_rect, 4.0, 4.0)
+
+            p.setBrush(QColor(10, 17, 40, 234))
+            p.setPen(QPen(QColor(125, 211, 252, 95), 0.8))
+            p.drawRoundedRect(self._inner_grid_rect, 2.5, 2.5)
+
+            blue_icon = QColor(186, 230, 253) if self.enabled else QColor(96, 118, 158)
+            active_purple = QColor(167, 139, 250)
+            hover_fill = QColor(125, 211, 252, 46)
+        else:
             # Cosmic midnight border & frosted dark-indigo glass 2x2 grid
             p.setPen(QPen(QColor(186, 148, 255, 185), 1.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -267,23 +314,6 @@ class MiniStatusBar(QWidget):
             blue_icon = QColor(147, 197, 253) if self.enabled else QColor(108, 118, 156)
             active_purple = QColor(244, 114, 182)
             hover_fill = QColor(167, 139, 250, 52)
-        else:
-            # Soft refined outer border (no harsh neon)
-            p.setPen(QPen(QColor(218, 210, 248, 175), 1.0))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(card_rect, 9.0, 9.0)
-
-            # Double-layer frosted white 2x2 grid
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(255, 255, 255, 110))
-            p.drawRoundedRect(self._outer_grid_rect, 4.0, 4.0)
-
-            p.setBrush(QColor(255, 255, 255, 242))
-            p.drawRoundedRect(self._inner_grid_rect, 2.5, 2.5)
-
-            blue_icon = QColor(79, 130, 232) if self.enabled else QColor(148, 163, 184)
-            active_purple = QColor(126, 58, 242)
-            hover_fill = QColor(79, 130, 232, 30)
 
         for key, rect in self._btn_rects.items():
             if self._hover_btn == key:
@@ -371,7 +401,20 @@ class MiniStatusBar(QWidget):
 
         act_mgr = QAction("记忆词库与皮肤设置...", menu)
         act_width = QAction("切换到半角" if self.full_width else "切换到全角", menu)
-        act_theme = QAction("切换到粉紫星空深色" if self.theme == "light" else "切换到搜狗清透浅色", menu)
+
+        theme_menu = QMenu("切换主题", menu)
+        theme_menu.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        act_theme_dark = QAction("粉紫星穹深色（猫娘）", theme_menu)
+        act_theme_dark.setCheckable(True)
+        act_theme_dark.setChecked(self.theme != "gemini_dark")
+        act_theme_zodiac = QAction("双子座娘·星蓝暗夜", theme_menu)
+        act_theme_zodiac.setCheckable(True)
+        act_theme_zodiac.setChecked(self.theme == "gemini_dark")
+        act_theme_dark.triggered.connect(lambda: self.theme_selected.emit("dark"))
+        act_theme_zodiac.triggered.connect(lambda: self.theme_selected.emit("gemini_dark"))
+        theme_menu.addAction(act_theme_dark)
+        theme_menu.addAction(act_theme_zodiac)
+
         act_layout = QAction("切换到竖排候选栏" if self.layout_mode == "horizontal" else "切换到横排候选栏", menu)
         act_toggle = QAction("暂停输入法 (Ctrl+Space)" if self.enabled else "恢复输入法 (Ctrl+Space)", menu)
         act_hide = QAction("暂时隐藏状态栏", menu)
@@ -379,7 +422,6 @@ class MiniStatusBar(QWidget):
 
         act_mgr.triggered.connect(self.open_manager_clicked.emit)
         act_width.triggered.connect(self.toggle_full_width_clicked.emit)
-        act_theme.triggered.connect(self.toggle_theme_clicked.emit)
         act_layout.triggered.connect(self.toggle_layout_clicked.emit)
         act_toggle.triggered.connect(self.toggle_enabled_clicked.emit)
         act_hide.triggered.connect(self.hide_bar_clicked.emit)
@@ -388,7 +430,7 @@ class MiniStatusBar(QWidget):
         menu.addAction(act_mgr)
         menu.addSeparator()
         menu.addAction(act_width)
-        menu.addAction(act_theme)
+        menu.addMenu(theme_menu)
         menu.addAction(act_layout)
         menu.addSeparator()
         menu.addAction(act_toggle)
