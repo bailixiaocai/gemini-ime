@@ -27,9 +27,11 @@ from PyQt6.QtWidgets import (
 from installer.installer_core import (
     DriveInfo,
     default_install_dir,
+    detect_dev_repo_dir,
     elevate_self,
     install_application,
     is_admin,
+    launch_github_publish,
     launch_ime_non_elevated,
     list_available_drives,
     read_installed_info,
@@ -37,6 +39,8 @@ from installer.installer_core import (
     resolve_installer_resource,
 )
 from version import APP_NAME, APP_VERSION
+
+_UNSET = object()
 
 SETUP_QSS = """
 QDialog#setupRoot {
@@ -207,19 +211,23 @@ class InstallWorker(QThread):
 class SetupWindow(QDialog):
     """Cosmic Dark multi-page installation wizard with drive picker and lossless upgrade."""
 
-    def __init__(self, payload_zip: str | None = None, parent=None) -> None:
+    def __init__(self, payload_zip: str | None = None, dev_repo_dir=_UNSET, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("setupRoot")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION} 安装向导")
-        self.resize(620, 470)
+        self.resize(620, 485)
 
         ico = resolve_installer_resource(os.path.join("assets", "gemini.ico"))
         if os.path.exists(ico):
             self.setWindowIcon(QIcon(ico))
 
         self.payload_zip = payload_zip or resolve_installer_resource(os.path.join("payload", "payload.zip"))
+        if dev_repo_dir is _UNSET:
+            self.dev_repo_dir: str | None = detect_dev_repo_dir()
+        else:
+            self.dev_repo_dir = str(dev_repo_dir).strip() or None
         self.installed_info = read_installed_info()
         self.drives: list[DriveInfo] = list_available_drives()
         self.drive_buttons: list[tuple[DriveInfo, QPushButton]] = []
@@ -446,9 +454,27 @@ class SetupWindow(QDialog):
         chk_row.addWidget(self.chk_launch_now)
         chk_row.addStretch()
 
+        self.dev_sync_box = QFrame()
+        self.dev_sync_box.setObjectName("upgradeBanner")
+        dev_lay = QVBoxLayout(self.dev_sync_box)
+        dev_lay.setContentsMargins(12, 8, 12, 10)
+        dev_lay.setSpacing(6)
+
+        self.chk_sync_github = QCheckBox(f"同时推送源码并发布 v{APP_VERSION} 到 GitHub（仅开发者本机显示）")
+        self.chk_sync_github.setChecked(True)
+        self.edit_release_notes = QLineEdit()
+        self.edit_release_notes.setObjectName("pathEdit")
+        self.edit_release_notes.setPlaceholderText("可选：填写本次 GitHub Release 更新说明（留空使用默认说明）")
+        self.chk_sync_github.toggled.connect(self.edit_release_notes.setEnabled)
+
+        dev_lay.addWidget(self.chk_sync_github)
+        dev_lay.addWidget(self.edit_release_notes)
+        self.dev_sync_box.setVisible(bool(self.dev_repo_dir))
+
         lay.addWidget(self.lbl_done_title)
         lay.addWidget(self.lbl_done_detail)
         lay.addLayout(chk_row)
+        lay.addWidget(self.dev_sync_box)
         lay.addStretch()
 
         btn_row = QHBoxLayout()
@@ -541,6 +567,9 @@ class SetupWindow(QDialog):
             exe = self._install_result.get("exe_path", "")
             if exe:
                 launch_ime_non_elevated(exe)
+        if self.dev_repo_dir and self.chk_sync_github.isChecked():
+            notes = self.edit_release_notes.text().strip()
+            launch_github_publish(self.dev_repo_dir, APP_VERSION, notes)
         self.accept()
 
     # Frameless drag support

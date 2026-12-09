@@ -84,6 +84,48 @@ def launch_ime_non_elevated(exe_path: str) -> bool:
         return False
 
 
+def detect_dev_repo_dir(base_dir: Optional[str] = None) -> Optional[str]:
+    """Return local git repo root only on the developer's machine (contains .git and publish_github.ps1)."""
+    candidates: list[str] = []
+    if base_dir is not None:
+        candidates.append(os.path.abspath(base_dir))
+    else:
+        if getattr(sys, "frozen", False):
+            candidates.append(os.path.dirname(os.path.abspath(sys.executable)))
+        pkg_dir = os.path.dirname(os.path.abspath(__file__))
+        candidates.append(os.path.dirname(pkg_dir))
+    for cand in candidates:
+        git_dir = os.path.join(cand, ".git")
+        pub_ps1 = os.path.join(cand, "scripts", "publish_github.ps1")
+        if os.path.exists(git_dir) and os.path.exists(pub_ps1):
+            return os.path.normpath(cand)
+    return None
+
+
+def launch_github_publish(repo_dir: str, version: str, notes: str = "") -> bool:
+    """Spawn a visible PowerShell console running scripts/publish_github.ps1 -SkipBuild non-blockingly."""
+    pub_ps1 = os.path.join(os.path.abspath(repo_dir), "scripts", "publish_github.ps1")
+    if not os.path.exists(pub_ps1):
+        return False
+    note_arg = notes.strip() or f"更新至 v{version}"
+    ps_cmd = (
+        f"& {_ps_quote(pub_ps1)} "
+        f"-Version {_ps_quote(version)} "
+        f"-Notes {_ps_quote(note_arg)} "
+        "-SkipBuild -NoPause"
+    )
+    encoded = base64.b64encode(ps_cmd.encode("utf-16-le")).decode("ascii")
+    try:
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-EncodedCommand", encoded],
+            cwd=os.path.abspath(repo_dir),
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+        return True
+    except Exception:
+        return False
+
+
 def resolve_installer_resource(rel_path: str) -> str:
     """Resolve resource relative to frozen _MEIPASS, installer script dir, or repo root."""
     candidates: list[str] = []

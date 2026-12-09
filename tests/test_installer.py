@@ -16,6 +16,7 @@ from installer.installer_core import (
     GEMINI_TIP_ID,
     DriveInfo,
     default_install_dir,
+    detect_dev_repo_dir,
     list_available_drives,
     resolve_browse_dir,
     safe_extract_payload,
@@ -158,6 +159,27 @@ class TestGeminiInstaller(unittest.TestCase):
         )
         input_dll = ctypes.WinDLL("input.dll")
         self.assertTrue(hasattr(input_dll, "InstallLayoutOrTip"))
+
+    def test_dev_repo_detection_and_completion_page_github_toggle(self) -> None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.assertEqual(os.path.normpath(detect_dev_repo_dir(root) or ""), os.path.normpath(root))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(detect_dev_repo_dir(tmp))
+
+        win_dev = SetupWindow(dev_repo_dir=root)
+        win_dev.show()
+        win_dev._on_install_ok({"install_dir": r"D:\GeminiIME", "user_data_dir": r"C:\Users\test\AppData\Local\GeminiIME"})
+        self.app.processEvents()
+        self.assertTrue(win_dev.dev_sync_box.isVisible())
+        self.assertTrue(win_dev.chk_sync_github.isChecked())
+        win_dev.close()
+
+        win_user = SetupWindow(dev_repo_dir="")
+        win_user.show()
+        win_user._on_install_ok({"install_dir": r"D:\GeminiIME", "user_data_dir": r"C:\Users\test\AppData\Local\GeminiIME"})
+        self.app.processEvents()
+        self.assertFalse(win_user.dev_sync_box.isVisible())
+        win_user.close()
 
 
 if __name__ == "__main__":
