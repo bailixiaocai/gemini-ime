@@ -4,8 +4,8 @@ import os
 import tempfile
 import unittest
 
-from PyQt6.QtCore import QEvent, QPointF, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication
 
 from config import ConfigManager
@@ -196,6 +196,201 @@ class TestGeminiUISmoke(unittest.TestCase):
             caret_rect=(140, 160, 142, 184),
         )
         self.assertEqual(win.x(), 140)
+        win.close()
+
+    def test_candidate_window_expanded_panel_layout_interaction_and_wheel(self) -> None:
+        win = CandidateWindow()
+        cands80 = [
+            Candidate(
+                text=f"词{i}" if i != 10 else "记忆词条",
+                is_memory=(i == 10),
+                memory_kind="custom" if i == 10 else "",
+                pinned=(i == 10),
+                consume_len=2,
+            )
+            for i in range(80)
+        ]
+
+        expand_hits: list[bool] = []
+        menu_hits: list[bool] = []
+        prev_hits: list[bool] = []
+        next_hits: list[bool] = []
+        global_clicks: list[int] = []
+        win.expand_toggled.connect(lambda: expand_hits.append(True))
+        win.menu_clicked.connect(lambda: menu_hits.append(True))
+        win.page_prev_requested.connect(lambda: prev_hits.append(True))
+        win.page_next_requested.connect(lambda: next_hits.append(True))
+        win.candidate_global_clicked.connect(global_clicks.append)
+
+        # Collapsed state first
+        win.update_state(
+            query_text="yi",
+            is_chinese=True,
+            candidates=cands80[:5],
+            selected_index=0,
+            page_index=0,
+            total_pages=16,
+            sprite_state="normal",
+            caret_rect=(180, 180, 182, 204),
+            all_candidates=cands80,
+            expanded=False,
+            page_size=5,
+        )
+        win.repaint()
+        collapsed_h = win.height()
+
+        # Left-clicking ≡ emits expand_toggled (not menu_clicked)
+        menu_center = win._menu_btn_rect.center()
+        menu_global = QPointF(win.x() + menu_center.x(), win.y() + menu_center.y())
+        win.mousePressEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                menu_center,
+                menu_global,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        win.mouseReleaseEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                menu_center,
+                menu_global,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        self.assertEqual(len(expand_hits), 1)
+        self.assertEqual(len(menu_hits), 0)
+
+        # Right-clicking ≡ emits menu_clicked
+        win.mousePressEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                menu_center,
+                menu_global,
+                Qt.MouseButton.RightButton,
+                Qt.MouseButton.RightButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        self.assertEqual(len(menu_hits), 1)
+
+        # Expanded state across dark/light themes & horizontal/vertical layouts
+        for theme in ("dark", "light"):
+            for layout in ("horizontal", "vertical"):
+                win.set_appearance(theme=theme, layout_mode=layout, animation_enabled=True)
+                win.update_state(
+                    query_text="yi",
+                    is_chinese=True,
+                    candidates=cands80[:5],
+                    selected_index=0,
+                    page_index=0,
+                    total_pages=16,
+                    sprite_state="excited",
+                    caret_rect=(180, 180, 182, 204),
+                    all_candidates=cands80,
+                    expanded=True,
+                    expanded_selected_global=0,
+                    page_size=5,
+                )
+                win.repaint()
+                self.assertGreater(win.height(), collapsed_h + 60)
+                self.assertLessEqual(win._portrait_rect.height(), 96)
+                self.assertGreater(win._expanded_rect.width(), win._inner_rect.width())
+                self.assertGreaterEqual(len(win._expanded_pages), 2)
+
+        # Reset to horizontal dark for navigation, wheel, and click tests
+        win.set_appearance(theme="dark", layout_mode="horizontal", animation_enabled=True)
+        win.update_state(
+            query_text="yi",
+            is_chinese=True,
+            candidates=cands80[:5],
+            selected_index=0,
+            page_index=0,
+            total_pages=16,
+            sprite_state="excited",
+            caret_rect=(180, 180, 182, 204),
+            all_candidates=cands80,
+            expanded=True,
+            expanded_selected_global=0,
+            page_size=5,
+        )
+
+        # Keyboard navigation across rows and expanded pages
+        g1 = win.navigate_expanded("Down", 0)
+        self.assertIsNotNone(g1)
+        self.assertGreaterEqual(g1, 5)
+        g2 = win.navigate_expanded("Right", g1)
+        self.assertEqual(g2, g1 + 1)
+        g3 = win.navigate_expanded("Left", g2)
+        self.assertEqual(g3, g1)
+        g4 = win.navigate_expanded("Up", g1)
+        self.assertLess(g4, 5)
+
+        g_next_page = win.navigate_expanded("PageDown", 0)
+        self.assertEqual(win._expanded_page_idx, 1)
+        self.assertGreater(g_next_page, 5)
+        g_prev_page = win.navigate_expanded("PageUp", g_next_page)
+        self.assertEqual(win._expanded_page_idx, 0)
+        self.assertEqual(g_prev_page, 5)
+
+        # Mouse wheel scrolling triggers page next / prev signals
+        win.wheelEvent(
+            QWheelEvent(
+                QPointF(100, 100),
+                QPointF(win.x() + 100, win.y() + 100),
+                QPoint(0, 0),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+        )
+        win.wheelEvent(
+            QWheelEvent(
+                QPointF(100, 100),
+                QPointF(win.x() + 100, win.y() + 100),
+                QPoint(0, 0),
+                QPoint(0, 120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+        )
+        self.assertEqual(len(next_hits), 1)
+        self.assertEqual(len(prev_hits), 1)
+
+        # Clicking an expanded candidate inside _expanded_pages[0] emits candidate_global_clicked
+        target_g_idx, target_local_rect = win._expanded_pages[0][0][0]
+        exp_origin = win._expanded_rect.translated(2.0, 2.0).topLeft()
+        click_pt = target_local_rect.translated(exp_origin.x(), exp_origin.y()).center()
+        click_global = QPointF(win.x() + click_pt.x(), win.y() + click_pt.y())
+        win.mousePressEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                click_pt,
+                click_global,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        win.mouseReleaseEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                click_pt,
+                click_global,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        self.assertEqual(global_clicks, [target_g_idx])
         win.close()
 
 

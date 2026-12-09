@@ -333,6 +333,62 @@ class TestGeminiIMEEngine(unittest.TestCase):
             self.assertTrue(act.consumed)
             self.assertEqual(act.commit_text, "你好" + tail)
 
+    def test_expanded_candidates_capacity_selection_and_auto_collapse(self) -> None:
+        # Typing 'yi' defaults to <= 40 candidates
+        for ch in "yi":
+            self.composer.handle_key(ch, ch)
+        self.assertFalse(self.composer.expanded)
+        self.assertLessEqual(len(self.composer.candidates), 40)
+
+        # Toggle expanded loads up to 200 candidates (> 60 for 'yi')
+        self.assertTrue(self.composer.toggle_expanded())
+        self.assertTrue(self.composer.expanded)
+        self.assertGreater(len(self.composer.candidates), 60)
+
+        # Navigate and commit with Space -> commits selected word and auto-collapses
+        self.composer.handle_key("Right", "")
+        self.assertEqual(self.composer.expanded_selected_global, 1)
+        expected_word = self.composer.candidates[1].text
+        self.composer.handle_key("Down", "")
+        self.composer.handle_key("PageDown", "")
+        self.assertGreater(self.composer.expanded_selected_global, 1)
+        chosen = self.composer.candidates[self.composer.expanded_selected_global].text
+        act = self.composer.handle_key("Space", " ")
+        self.assertTrue(act.consumed)
+        self.assertEqual(act.commit_text, chosen)
+        self.assertFalse(self.composer.expanded)
+        self.assertFalse(self.composer.has_composition)
+
+        # Number key 2 while expanded selects 2nd candidate and auto-collapses
+        for ch in "yi":
+            self.composer.handle_key(ch, ch)
+        self.composer.toggle_expanded()
+        second_word = self.composer.candidates[1].text
+        num_act = self.composer.handle_key("2", "2")
+        self.assertEqual(num_act.commit_text, second_word)
+        self.assertFalse(self.composer.expanded)
+        self.assertNotEqual(expected_word, "")
+
+        # Esc while expanded clears composition and auto-collapses
+        for ch in "yi":
+            self.composer.handle_key(ch, ch)
+        self.composer.toggle_expanded()
+        self.assertTrue(self.composer.expanded)
+        esc_act = self.composer.handle_key("Esc", "")
+        self.assertTrue(esc_act.consumed)
+        self.assertFalse(self.composer.expanded)
+        self.assertFalse(self.composer.has_composition)
+
+        # Global click/selection at index 20 commits and auto-collapses
+        for ch in "yi":
+            self.composer.handle_key(ch, ch)
+        self.composer.toggle_expanded()
+        word_20 = self.composer.candidates[20].text
+        g_act = self.composer.select_candidate_global(20)
+        self.assertEqual(g_act.commit_text, word_20)
+        self.assertFalse(self.composer.expanded)
+        self.assertFalse(self.composer.has_composition)
+
 
 if __name__ == "__main__":
     unittest.main()

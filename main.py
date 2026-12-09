@@ -120,11 +120,16 @@ class GeminiIMEApp:
 
     def _connect_ui_signals(self) -> None:
         self.candidate_win.candidate_clicked.connect(self._on_candidate_clicked)
+        self.candidate_win.candidate_global_clicked.connect(self._on_candidate_global_clicked)
         self.candidate_win.forget_requested.connect(self._on_forget_requested)
+        self.candidate_win.forget_global_requested.connect(self._on_forget_global_requested)
         self.candidate_win.pin_requested.connect(self._on_pin_requested)
-        self.candidate_win.page_prev_requested.connect(self.composer.prev_page)
-        self.candidate_win.page_next_requested.connect(self.composer.next_page)
+        self.candidate_win.pin_global_requested.connect(self._on_pin_global_requested)
+        self.candidate_win.page_prev_requested.connect(self._on_page_prev)
+        self.candidate_win.page_next_requested.connect(self._on_page_next)
         self.candidate_win.menu_clicked.connect(self.open_manager)
+        self.candidate_win.expand_toggled.connect(self._on_toggle_expanded)
+        self.composer.on_expanded_nav = self.candidate_win.navigate_expanded
 
         self.status_bar.toggle_mode_clicked.connect(self._on_toggle_mode)
         self.status_bar.toggle_punct_clicked.connect(self._on_toggle_punct)
@@ -241,10 +246,15 @@ class GeminiIMEApp:
         if self.composer.popup_visible:
             query_txt = self.composer.display_composition if self.composer.is_chinese else self.composer.en_buffer
             caret = self.watcher.get_snapshot().caret_rect
+            top_cands = (
+                self.composer.candidates[: self.composer.page_size]
+                if self.composer.expanded
+                else self.composer.current_page_candidates()
+            )
             self.candidate_win.update_state(
                 query_text=query_txt,
                 is_chinese=self.composer.is_chinese,
-                candidates=self.composer.current_page_candidates(),
+                candidates=top_cands,
                 selected_index=self.composer.selected_index,
                 page_index=self.composer.page_index,
                 total_pages=self.composer.total_pages,
@@ -252,6 +262,10 @@ class GeminiIMEApp:
                 caret_rect=caret,
                 locked_text=self.composer.locked_text if self.composer.is_chinese else "",
                 raw_composition=self.composer.composition if self.composer.is_chinese else self.composer.en_buffer,
+                all_candidates=self.composer.candidates,
+                expanded=self.composer.expanded,
+                expanded_selected_global=self.composer.expanded_selected_global,
+                page_size=self.composer.page_size,
             )
         else:
             if self.candidate_win.isVisible():
@@ -318,13 +332,42 @@ class GeminiIMEApp:
         act = self.composer.select_candidate(idx)
         self._execute_action(act)
 
+    def _on_candidate_global_clicked(self, g_idx: int) -> None:
+        act = self.composer.select_candidate_global(g_idx)
+        self._execute_action(act)
+
+    def _on_toggle_expanded(self) -> None:
+        self.composer.toggle_expanded()
+
+    def _on_page_prev(self) -> None:
+        if self.composer.expanded:
+            self.composer._handle_expanded_navigation("PageUp")
+        else:
+            self.composer.prev_page()
+
+    def _on_page_next(self) -> None:
+        if self.composer.expanded:
+            self.composer._handle_expanded_navigation("PageDown")
+        else:
+            self.composer.next_page()
+
     def _on_forget_requested(self, idx: int) -> None:
         self.composer.forget_candidate(idx)
         if self.manager_dialog and self.manager_dialog.isVisible():
             self.manager_dialog.refresh_memory_table()
 
+    def _on_forget_global_requested(self, g_idx: int) -> None:
+        self.composer.forget_candidate_global(g_idx)
+        if self.manager_dialog and self.manager_dialog.isVisible():
+            self.manager_dialog.refresh_memory_table()
+
     def _on_pin_requested(self, idx: int) -> None:
         self.composer.toggle_pin_candidate(idx)
+        if self.manager_dialog and self.manager_dialog.isVisible():
+            self.manager_dialog.refresh_memory_table()
+
+    def _on_pin_global_requested(self, g_idx: int) -> None:
+        self.composer.toggle_pin_candidate_global(g_idx)
         if self.manager_dialog and self.manager_dialog.isVisible():
             self.manager_dialog.refresh_memory_table()
 

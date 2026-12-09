@@ -51,11 +51,15 @@ class CandidateWindow(QWidget):
     """Non-activating floating candidate bar matching Sogou Figure 1 layout with catgirl portrait."""
 
     candidate_clicked = pyqtSignal(int)
+    candidate_global_clicked = pyqtSignal(int)
     forget_requested = pyqtSignal(int)
+    forget_global_requested = pyqtSignal(int)
     pin_requested = pyqtSignal(int)
+    pin_global_requested = pyqtSignal(int)
     page_prev_requested = pyqtSignal()
     page_next_requested = pyqtSignal()
     menu_clicked = pyqtSignal()
+    expand_toggled = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -79,11 +83,26 @@ class CandidateWindow(QWidget):
         self._raw_composition: str = ""
         self._is_chinese: bool = True
         self._candidates: list[Candidate] = []
+        self._all_candidates: list[Candidate] = []
+        self._page_size: int = 5
         self._selected_index: int = 0
         self._hover_index: int = -1
+        self._hover_global_idx: int = -1
+        self._hover_ctrl: str = ""
         self._page_index: int = 0
         self._total_pages: int = 0
         self._sprite_state: str = "normal"
+
+        self._expanded: bool = False
+        self._expanded_selected_global: int = 0
+        self._expanded_page_idx: int = 0
+        self._expanded_pages: list[list[list[tuple[int, QRectF]]]] = []
+        self._expanded_rect = QRectF()
+        self._exp_prev_btn_rect = QRectF()
+        self._exp_next_btn_rect = QRectF()
+        self._top_card_h: int = 86
+        self._last_caret_rect: Optional[tuple[int, int, int, int]] = None
+        self._last_query_key: tuple[str, str, str] = ("", "", "")
 
         self._cand_rects: list[QRectF] = []
         self._prev_btn_rect = QRectF()
@@ -109,6 +128,7 @@ class CandidateWindow(QWidget):
         self._font_cand = QFont("Microsoft YaHei UI", 12)
         self._font_num = QFont("Segoe UI", 10)
         self._font_badge = QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold)
+        self._font_hint = QFont("Microsoft YaHei UI", 8)
 
         self._frame_pad = 5
         self._portrait_w = 78
@@ -126,6 +146,10 @@ class CandidateWindow(QWidget):
         self._drag_origin = None
         self._press_pos = None
         self._drag_moved = False
+        self._expanded = False
+        self._expanded_page_idx = 0
+        self._hover_global_idx = -1
+        self._hover_ctrl = ""
         super().hideEvent(event)
 
     def nativeEvent(self, eventType, message):
@@ -207,32 +231,66 @@ class CandidateWindow(QWidget):
         caret_rect: Optional[tuple[int, int, int, int]] = None,
         locked_text: str = "",
         raw_composition: str = "",
+        all_candidates: Optional[list[Candidate]] = None,
+        expanded: bool = False,
+        expanded_selected_global: int = 0,
+        page_size: int = 5,
     ) -> None:
+        query_key = (query_text, locked_text, raw_composition)
+        was_expanded = self._expanded
         self._query_text = query_text
         self._locked_text = locked_text
         self._raw_composition = raw_composition if (locked_text or raw_composition) else query_text
         self._is_chinese = is_chinese
         self._candidates = list(candidates)
+        self._all_candidates = list(all_candidates) if all_candidates is not None else list(candidates)
+        self._page_size = max(1, int(page_size))
         self._selected_index = selected_index
         self._page_index = page_index
         self._total_pages = total_pages
         self._hover_index = -1
+        self._hover_global_idx = -1
+        self._hover_ctrl = ""
         self._sprite_state = sprite_state
+        self._expanded = bool(expanded)
+        self._expanded_selected_global = int(expanded_selected_global)
+
+        if not self._expanded or query_key != self._last_query_key or (not was_expanded and self._expanded):
+            self._expanded_page_idx = 0
+        self._last_query_key = query_key
+
+        if caret_rect is not None:
+            self._last_caret_rect = caret_rect
 
         if "normal" in self._movies and self._active_movie is None:
             self._active_movie = self._movies["normal"]
             self._active_movie.start()
 
         self._recalculate_geometry()
+        if self._expanded and self._expanded_selected_global >= self._page_size:
+            target_page = self._find_expanded_page_for_global(self._expanded_selected_global)
+            if target_page is not None and target_page != self._expanded_page_idx:
+                self._expanded_page_idx = target_page
+                self._recalculate_geometry()
+
+        eff_caret = caret_rect if caret_rect is not None else self._last_caret_rect
         if self._user_dragged:
             cx, cy = self._clamp_to_screen(self.x(), self.y())
             if cx != self.x() or cy != self.y():
                 self.move(cx, cy)
-        elif caret_rect is not None:
-            self._position_near_caret(caret_rect)
+        elif eff_caret is not None:
+            self._position_near_caret(eff_caret)
         if not self.isVisible():
             self.show()
         self.update()
+
+    def _find_expanded_page_for_global(self, global_idx: int) -> Optional[int]:
+        for p_idx, page_rows in enumerate(self._expanded_pages):
+            for row in page_rows:
+                for g_idx, _ in row:
+                    if g_idx == global_idx:
+                        return p_idx
+        return None
 
     def _recalculate_geometry(self) -> None:
         fm_q = QFontMetrics(self._font_query)
@@ -263,7 +321,7 @@ class CandidateWindow(QWidget):
 
             inner_w = max(250, min(640, max_row_w + pad_x * 2))
             rows_h = max(row_h, len(self._candidates) * (row_h + 3))
-            inner_h = 6 + top_row_h + div_gap + rows_h + 26
+            top_inner_h = 6 + top_row_h + div_gap + rows_h + 26
             y = 6 + top_row_h + div_gap
             for _ in self._candidates:
                 self._cand_rects.append(QRectF(pad_x, y, inner_w - pad_x * 2, row_h))
@@ -282,14 +340,213 @@ class CandidateWindow(QWidget):
                 x += item_w + gap
             items_w = (x - gap + pad_x + controls_w) if self._candidates else (pad_x * 2 + controls_w + 100)
             inner_w = max(180, pre_w + 18, items_w)
-            inner_h = 6 + top_row_h + div_gap + row_h + 6
+            top_inner_h = 6 + top_row_h + div_gap + row_h + 6
 
         fp = self._frame_pad
+        if self._expanded:
+            min_card_w = 430
+            if fp + inner_w + self._portrait_w + 2 < min_card_w:
+                inner_w = min_card_w - fp - self._portrait_w - 2
+
         self._card_w = int(fp + inner_w + self._portrait_w + 2)
-        self._card_h = int(max(82, fp * 2 + inner_h))
-        self._inner_rect = QRectF(fp, fp, inner_w, self._card_h - fp * 2)
-        self._portrait_rect = QRectF(fp + inner_w, 0, self._card_w - (fp + inner_w), self._card_h)
+        self._top_card_h = int(max(82, fp * 2 + top_inner_h))
+        self._inner_rect = QRectF(fp, fp, inner_w, self._top_card_h - fp * 2)
+
+        if self._expanded:
+            portrait_h = min(self._top_card_h, 96)
+            self._portrait_rect = QRectF(fp + inner_w, 0, self._card_w - (fp + inner_w), portrait_h)
+
+            exp_w = self._card_w - fp * 2
+            exp_pad_x = 10.0
+            exp_pad_y = 6.0
+            exp_row_h = 28.0
+            exp_row_gap = 4.0
+            exp_col_gap = 6.0
+            max_rows_per_page = 4
+            footer_h = 22.0
+            usable_w = max(80.0, exp_w - exp_pad_x * 2)
+
+            extra = self._all_candidates[self._page_size :]
+            all_rows: list[list[tuple[int, float]]] = []
+            cur_row: list[tuple[int, float]] = []
+            cur_x = 0.0
+            for offset, cand in enumerate(extra):
+                g_idx = self._page_size + offset
+                item_w = max(34.0, 10.0 + fm_c.horizontalAdvance(cand.text) + 10.0)
+                if cand.is_memory:
+                    badge_txt = "置顶" if cand.pinned else "记忆"
+                    item_w += fm_b.horizontalAdvance(badge_txt) + 15.0
+                item_w = min(item_w, usable_w)
+                if cur_row and (cur_x + item_w > usable_w):
+                    all_rows.append(cur_row)
+                    cur_row = [(g_idx, item_w)]
+                    cur_x = item_w + exp_col_gap
+                else:
+                    cur_row.append((g_idx, item_w))
+                    cur_x += item_w + exp_col_gap
+            if cur_row:
+                all_rows.append(cur_row)
+
+            self._expanded_pages = []
+            for start_r in range(0, len(all_rows), max_rows_per_page):
+                page_rows: list[list[tuple[int, QRectF]]] = []
+                ry = exp_pad_y
+                for row_items in all_rows[start_r : start_r + max_rows_per_page]:
+                    rx = exp_pad_x
+                    placed_row: list[tuple[int, QRectF]] = []
+                    for g_idx, item_w in row_items:
+                        placed_row.append((g_idx, QRectF(rx, ry, item_w, exp_row_h)))
+                        rx += item_w + exp_col_gap
+                    page_rows.append(placed_row)
+                    ry += exp_row_h + exp_row_gap
+                self._expanded_pages.append(page_rows)
+
+            if self._expanded_pages:
+                self._expanded_page_idx = max(0, min(self._expanded_page_idx, len(self._expanded_pages) - 1))
+            else:
+                self._expanded_page_idx = 0
+
+            active_rows = len(self._expanded_pages[self._expanded_page_idx]) if self._expanded_pages else 1
+            rows_h = active_rows * exp_row_h + max(0, active_rows - 1) * exp_row_gap
+            exp_h = exp_pad_y * 2 + rows_h + footer_h
+            self._expanded_rect = QRectF(fp, self._top_card_h, exp_w, exp_h)
+            self._card_h = int(self._top_card_h + exp_h + fp)
+        else:
+            self._expanded_pages = []
+            self._expanded_rect = QRectF()
+            self._card_h = self._top_card_h
+            self._portrait_rect = QRectF(fp + inner_w, 0, self._card_w - (fp + inner_w), self._card_h)
+
+        ox, oy = 2.0, 2.0
+        inner_t = self._inner_rect.translated(ox, oy)
+        ctrl_y = inner_t.bottom() - 28
+        ctrl_h = 20
+        self._menu_btn_rect = QRectF(inner_t.right() - 20, ctrl_y, 16, ctrl_h)
+        self._next_btn_rect = QRectF(self._menu_btn_rect.left() - 16, ctrl_y, 12, ctrl_h)
+        self._prev_btn_rect = QRectF(self._next_btn_rect.left() - 14, ctrl_y, 12, ctrl_h)
+
+        if self._expanded and len(self._expanded_pages) > 1:
+            exp_t = self._expanded_rect.translated(ox, oy)
+            fy = exp_t.bottom() - 20
+            self._exp_next_btn_rect = QRectF(exp_t.right() - 22, fy, 14, 16)
+            self._exp_prev_btn_rect = QRectF(self._exp_next_btn_rect.left() - 18, fy, 14, 16)
+        else:
+            self._exp_prev_btn_rect = QRectF()
+            self._exp_next_btn_rect = QRectF()
+
         self.resize(self._card_w + 4, self._card_h + 4)
+
+    def navigate_expanded(self, key_name: str, cur_global: int) -> Optional[int]:
+        """Handle directional/paging navigation across the top bar and active expanded panel."""
+        if not self._expanded or not self._all_candidates:
+            return None
+        total_pages = len(self._expanded_pages)
+
+        if key_name in ("=", "PageDown"):
+            if total_pages > 0 and self._expanded_page_idx + 1 < total_pages:
+                self._expanded_page_idx += 1
+                self._recalculate_geometry()
+                return self._expanded_pages[self._expanded_page_idx][0][0][0]
+            return cur_global
+
+        if key_name in ("-", "PageUp"):
+            if self._expanded_page_idx > 0:
+                self._expanded_page_idx -= 1
+                self._recalculate_geometry()
+                return self._expanded_pages[self._expanded_page_idx][0][0][0]
+            return cur_global
+
+        visible_rows: list[list[tuple[int, float]]] = []
+        top_count = min(self._page_size, len(self._cand_rects), len(self._all_candidates))
+        if top_count > 0:
+            if self.layout_mode == "vertical":
+                for idx in range(top_count):
+                    cx = self._cand_rects[idx].translated(self._inner_rect.left(), self._inner_rect.top()).center().x()
+                    visible_rows.append([(idx, cx)])
+            else:
+                row0: list[tuple[int, float]] = []
+                for idx in range(top_count):
+                    cx = self._cand_rects[idx].translated(self._inner_rect.left(), self._inner_rect.top()).center().x()
+                    row0.append((idx, cx))
+                visible_rows.append(row0)
+
+        if total_pages > 0 and 0 <= self._expanded_page_idx < total_pages:
+            for row in self._expanded_pages[self._expanded_page_idx]:
+                placed: list[tuple[int, float]] = []
+                for g_idx, local_r in row:
+                    cx = local_r.translated(self._expanded_rect.left(), self._expanded_rect.top()).center().x()
+                    placed.append((g_idx, cx))
+                if placed:
+                    visible_rows.append(placed)
+
+        if not visible_rows:
+            return cur_global
+
+        r_idx, c_idx = -1, -1
+        for ri, row in enumerate(visible_rows):
+            for ci, (g_idx, _) in enumerate(row):
+                if g_idx == cur_global:
+                    r_idx, c_idx = ri, ci
+                    break
+            if r_idx >= 0:
+                break
+        if r_idx < 0:
+            r_idx, c_idx = 0, 0
+
+        cur_cx = visible_rows[r_idx][c_idx][1]
+
+        def _closest_in_row(target_row: list[tuple[int, float]], ref_x: float) -> int:
+            return min(target_row, key=lambda item: abs(item[1] - ref_x))[0]
+
+        if key_name == "Left":
+            if c_idx > 0:
+                return visible_rows[r_idx][c_idx - 1][0]
+            if r_idx > 0:
+                return visible_rows[r_idx - 1][-1][0]
+            if self._expanded_page_idx > 0:
+                self._expanded_page_idx -= 1
+                self._recalculate_geometry()
+                return self._expanded_pages[self._expanded_page_idx][-1][-1][0]
+            return cur_global
+
+        if key_name == "Right":
+            if c_idx + 1 < len(visible_rows[r_idx]):
+                return visible_rows[r_idx][c_idx + 1][0]
+            if r_idx + 1 < len(visible_rows):
+                return visible_rows[r_idx + 1][0][0]
+            if self._expanded_page_idx + 1 < total_pages:
+                self._expanded_page_idx += 1
+                self._recalculate_geometry()
+                return self._expanded_pages[self._expanded_page_idx][0][0][0]
+            return cur_global
+
+        if key_name == "Up":
+            if r_idx > 0:
+                return _closest_in_row(visible_rows[r_idx - 1], cur_cx)
+            if self._expanded_page_idx > 0:
+                self._expanded_page_idx -= 1
+                self._recalculate_geometry()
+                last_row = [
+                    (g_idx, lr.translated(self._expanded_rect.left(), self._expanded_rect.top()).center().x())
+                    for g_idx, lr in self._expanded_pages[self._expanded_page_idx][-1]
+                ]
+                return _closest_in_row(last_row, cur_cx)
+            return cur_global
+
+        if key_name == "Down":
+            if r_idx + 1 < len(visible_rows):
+                return _closest_in_row(visible_rows[r_idx + 1], cur_cx)
+            if self._expanded_page_idx + 1 < total_pages:
+                self._expanded_page_idx += 1
+                self._recalculate_geometry()
+                first_row = [
+                    (g_idx, lr.translated(self._expanded_rect.left(), self._expanded_rect.top()).center().x())
+                    for g_idx, lr in self._expanded_pages[self._expanded_page_idx][0]
+                ]
+                return _closest_in_row(first_row, cur_cx)
+            return cur_global
+
+        return cur_global
 
     def _clamp_to_screen(self, x: int, y: int) -> tuple[int, int]:
         screen = QGuiApplication.screenAt(QPoint(x + self.width() // 2, y + self.height() // 2)) or QGuiApplication.primaryScreen()
@@ -558,8 +815,8 @@ class CandidateWindow(QWidget):
             if idx >= len(self._cand_rects):
                 break
             r = self._cand_rects[idx].translated(inner.left(), inner.top())
-            is_sel = idx == self._selected_index
-            is_hover = idx == self._hover_index
+            is_sel = (idx == self._expanded_selected_global) if self._expanded else (idx == self._selected_index)
+            is_hover = (idx == self._hover_global_idx) if self._expanded else (idx == self._hover_index)
 
             if is_sel:
                 p.setBrush(pal["sel_bg"])
@@ -607,16 +864,23 @@ class CandidateWindow(QWidget):
                 "按 Enter 上屏原文",
             )
 
-        # Bottom-right Sogou controls: ◀  ▶ | ≡
+        # Bottom-right Sogou controls: ◀  ▶ | ≡ (or ∧ when expanded)
         ctrl_y = inner.bottom() - 28
         ctrl_h = 20
         self._menu_btn_rect = QRectF(inner.right() - 20, ctrl_y, 16, ctrl_h)
         self._next_btn_rect = QRectF(self._menu_btn_rect.left() - 16, ctrl_y, 12, ctrl_h)
         self._prev_btn_rect = QRectF(self._next_btn_rect.left() - 14, ctrl_y, 12, ctrl_h)
 
+        if self._expanded:
+            has_prev = self._expanded_page_idx > 0
+            has_next = (self._expanded_page_idx + 1) < len(self._expanded_pages)
+        else:
+            has_prev = self._page_index > 0
+            has_next = (self._page_index + 1) < self._total_pages
+
         # ◀ arrow
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(pal["ctrl"] if self._page_index > 0 else pal["ctrl_dim"])
+        p.setBrush(pal["ctrl"] if has_prev else pal["ctrl_dim"])
         pcx, pcy = self._prev_btn_rect.center().x(), self._prev_btn_rect.center().y()
         prev_tri = QPainterPath()
         prev_tri.moveTo(pcx - 3, pcy)
@@ -626,7 +890,6 @@ class CandidateWindow(QWidget):
         p.drawPath(prev_tri)
 
         # ▶ arrow
-        has_next = (self._page_index + 1) < self._total_pages
         p.setBrush(pal["ctrl"] if has_next else pal["ctrl_dim"])
         ncx, ncy = self._next_btn_rect.center().x(), self._next_btn_rect.center().y()
         next_tri = QPainterPath()
@@ -641,11 +904,139 @@ class CandidateWindow(QWidget):
         p.setPen(QPen(pal["divider"], 1.0))
         p.drawLine(int(div_x), int(ctrl_y + 4), int(div_x), int(ctrl_y + ctrl_h - 4))
 
-        # ≡ hamburger icon
+        # ≡ hamburger / ∧ collapse icon
         mcx, mcy = self._menu_btn_rect.center().x(), self._menu_btn_rect.center().y()
-        p.setPen(QPen(pal["ctrl"], 1.4))
-        for dy in (-3.5, 0.0, 3.5):
-            p.drawLine(int(mcx - 5), int(mcy + dy), int(mcx + 5), int(mcy + dy))
+        if self._expanded:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(pal["sel_bg"])
+            p.drawRoundedRect(self._menu_btn_rect.adjusted(-1, 0, 1, 0), 4, 4)
+            chev = QPainterPath()
+            chev.moveTo(mcx - 4.5, mcy + 2.0)
+            chev.lineTo(mcx, mcy - 2.5)
+            chev.lineTo(mcx + 4.5, mcy + 2.0)
+            chev_pen = QPen(pal["cand_sel"], 1.8)
+            chev_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            chev_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(chev_pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(chev)
+        else:
+            if self._hover_ctrl == "menu":
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(pal["hover_bg"])
+                p.drawRoundedRect(self._menu_btn_rect.adjusted(-1, 0, 1, 0), 4, 4)
+            p.setPen(QPen(pal["ctrl"], 1.4))
+            for dy in (-3.5, 0.0, 3.5):
+                p.drawLine(int(mcx - 5), int(mcy + dy), int(mcx + 5), int(mcy + dy))
+
+        # Full-width expanded multi-row candidate tray
+        if self._expanded and self._expanded_rect.isValid():
+            exp_r = self._expanded_rect.translated(ox, oy)
+            p.save()
+            exp_clip = QPainterPath()
+            exp_clip.addRoundedRect(exp_r, 6, 6)
+            p.setClipPath(exp_clip)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(pal["tray_bg"])
+            p.drawRect(exp_r)
+
+            # Top accent separator between top card and expanded tray
+            p.setPen(QPen(pal["divider"], 1.0))
+            p.drawLine(int(exp_r.left() + 8), int(exp_r.top() + 1), int(exp_r.right() - 8), int(exp_r.top() + 1))
+
+            if self._expanded_pages and 0 <= self._expanded_page_idx < len(self._expanded_pages):
+                for row in self._expanded_pages[self._expanded_page_idx]:
+                    for g_idx, local_r in row:
+                        if g_idx >= len(self._all_candidates):
+                            continue
+                        cand = self._all_candidates[g_idx]
+                        r = local_r.translated(exp_r.left(), exp_r.top())
+                        is_sel = g_idx == self._expanded_selected_global
+                        is_hover = g_idx == self._hover_global_idx
+
+                        if is_sel:
+                            p.setBrush(pal["sel_bg"])
+                            p.setPen(QPen(pal["border"], 1.0))
+                            p.drawRoundedRect(r, 5, 5)
+                        elif is_hover:
+                            p.setBrush(pal["hover_bg"])
+                            p.setPen(Qt.PenStyle.NoPen)
+                            p.drawRoundedRect(r, 5, 5)
+
+                        tw = fm_c.horizontalAdvance(cand.text)
+                        p.setFont(self._font_cand)
+                        p.setPen(pal["cand_sel"] if is_sel else pal["cand_text"])
+                        if cand.is_memory:
+                            tx = r.left() + 8
+                            p.drawText(
+                                QRectF(tx, r.top(), tw + 2, r.height()),
+                                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                                cand.text,
+                            )
+                            badge_txt = "置顶" if cand.pinned else "记忆"
+                            bw = fm_b.horizontalAdvance(badge_txt) + 10
+                            bx = tx + tw + 4
+                            by = r.top() + (r.height() - 16) / 2
+                            br = QRectF(bx, by, bw, 16)
+                            mg = QLinearGradient(br.topLeft(), br.bottomRight())
+                            mg.setColorAt(0.0, pal["mem_bg1"])
+                            mg.setColorAt(1.0, pal["mem_bg2"])
+                            p.setBrush(QBrush(mg))
+                            p.setPen(Qt.PenStyle.NoPen)
+                            p.drawRoundedRect(br, 8, 8)
+                            p.setFont(self._font_badge)
+                            p.setPen(QColor(255, 255, 255))
+                            p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge_txt)
+                        else:
+                            p.drawText(r, Qt.AlignmentFlag.AlignCenter, cand.text)
+            else:
+                p.setFont(self._font_cand)
+                p.setPen(pal["num_text"])
+                p.drawText(
+                    QRectF(exp_r.left() + 12, exp_r.top() + 6, exp_r.width() - 24, 28),
+                    Qt.AlignmentFlag.AlignCenter,
+                    "暂无更多候选词",
+                )
+
+            # Expanded tray footer: page indicator + mini paging buttons
+            total_exp_pages = len(self._expanded_pages)
+            extra_cnt = max(0, len(self._all_candidates) - self._page_size)
+            if total_exp_pages > 1:
+                hint = f"更多候选  {self._expanded_page_idx + 1} / {total_exp_pages} 页 · 滚轮/方向键翻页"
+            elif extra_cnt > 0:
+                hint = f"共 {extra_cnt} 个更多候选 · 右键「≡」打开设置"
+            else:
+                hint = "右键「≡」打开设置"
+
+            p.setFont(self._font_hint)
+            p.setPen(pal["num_text"])
+            p.drawText(
+                QRectF(exp_r.left() + 10, exp_r.bottom() - 20, exp_r.width() - 60, 16),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                hint,
+            )
+
+            if total_exp_pages > 1 and self._exp_prev_btn_rect.isValid() and self._exp_next_btn_rect.isValid():
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(pal["ctrl"] if has_prev else pal["ctrl_dim"])
+                epcx, epcy = self._exp_prev_btn_rect.center().x(), self._exp_prev_btn_rect.center().y()
+                ep_tri = QPainterPath()
+                ep_tri.moveTo(epcx - 3, epcy)
+                ep_tri.lineTo(epcx + 3, epcy - 4)
+                ep_tri.lineTo(epcx + 3, epcy + 4)
+                ep_tri.closeSubpath()
+                p.drawPath(ep_tri)
+
+                p.setBrush(pal["ctrl"] if has_next else pal["ctrl_dim"])
+                encx, ency = self._exp_next_btn_rect.center().x(), self._exp_next_btn_rect.center().y()
+                en_tri = QPainterPath()
+                en_tri.moveTo(encx + 3, ency)
+                en_tri.lineTo(encx - 3, ency - 4)
+                en_tri.lineTo(encx - 3, ency + 4)
+                en_tri.closeSubpath()
+                p.drawPath(en_tri)
+
+            p.restore()
 
     def _hit_test_candidate(self, pos: QPoint) -> int:
         ox, oy = 2.0, 2.0
@@ -655,12 +1046,38 @@ class CandidateWindow(QWidget):
                 return idx
         return -1
 
+    def _hit_test_expanded_candidate(self, pos: QPoint) -> int:
+        if not self._expanded or not self._expanded_rect.isValid():
+            return -1
+        if not (0 <= self._expanded_page_idx < len(self._expanded_pages)):
+            return -1
+        ox, oy = 2.0, 2.0
+        exp_r = self._expanded_rect.translated(ox, oy)
+        for row in self._expanded_pages[self._expanded_page_idx]:
+            for g_idx, local_r in row:
+                if local_r.translated(exp_r.left(), exp_r.top()).contains(pos.x(), pos.y()):
+                    return g_idx
+        return -1
+
+    def _hit_test_ctrl(self, pos: QPoint) -> str:
+        for name, rect in (
+            ("prev", self._prev_btn_rect),
+            ("next", self._next_btn_rect),
+            ("menu", self._menu_btn_rect),
+            ("exp_prev", self._exp_prev_btn_rect),
+            ("exp_next", self._exp_next_btn_rect),
+        ):
+            if rect.isValid() and rect.contains(pos.x(), pos.y()):
+                return name
+        return ""
+
     def _is_over_interactive(self, pos: QPoint) -> bool:
         if self._hit_test_candidate(pos) >= 0:
             return True
-        for r in (self._prev_btn_rect, self._next_btn_rect, self._menu_btn_rect):
-            if r.contains(pos.x(), pos.y()):
-                return True
+        if self._hit_test_expanded_candidate(pos) >= 0:
+            return True
+        if self._hit_test_ctrl(pos):
+            return True
         return False
 
     def mouseMoveEvent(self, event) -> None:
@@ -680,9 +1097,23 @@ class CandidateWindow(QWidget):
 
         pos = event.pos()
         idx = self._hit_test_candidate(pos)
+        exp_idx = self._hit_test_expanded_candidate(pos) if idx < 0 else -1
+        g_hover = idx if idx >= 0 else exp_idx
+        ctrl_hover = self._hit_test_ctrl(pos)
+
+        changed = False
         if idx != self._hover_index:
             self._hover_index = idx
+            changed = True
+        if g_hover != self._hover_global_idx:
+            self._hover_global_idx = g_hover
+            changed = True
+        if ctrl_hover != self._hover_ctrl:
+            self._hover_ctrl = ctrl_hover
+            changed = True
+        if changed:
             self.update()
+
         self.setCursor(
             Qt.CursorShape.PointingHandCursor if self._is_over_interactive(pos) else Qt.CursorShape.OpenHandCursor
         )
@@ -696,9 +1127,18 @@ class CandidateWindow(QWidget):
             self._drag_moved = False
             return
         elif event.button() == Qt.MouseButton.RightButton:
+            if self._menu_btn_rect.contains(pos.x(), pos.y()):
+                self.menu_clicked.emit()
+                return
             idx = self._hit_test_candidate(pos)
-            if idx >= 0 and idx < len(self._candidates) and self._candidates[idx].is_memory:
-                self._show_memory_context_menu(idx, event.globalPosition().toPoint())
+            if idx >= 0:
+                cands = self._all_candidates if self._expanded else self._candidates
+                if idx < len(cands) and cands[idx].is_memory:
+                    self._show_memory_context_menu(idx, event.globalPosition().toPoint(), is_global=self._expanded)
+                    return
+            g_idx = self._hit_test_expanded_candidate(pos)
+            if g_idx >= 0 and g_idx < len(self._all_candidates) and self._all_candidates[g_idx].is_memory:
+                self._show_memory_context_menu(g_idx, event.globalPosition().toPoint(), is_global=True)
                 return
         super().mousePressEvent(event)
 
@@ -714,30 +1154,54 @@ class CandidateWindow(QWidget):
             )
             if moved:
                 return
-            if self._prev_btn_rect.contains(pos.x(), pos.y()):
+            if self._prev_btn_rect.contains(pos.x(), pos.y()) or (
+                self._exp_prev_btn_rect.isValid() and self._exp_prev_btn_rect.contains(pos.x(), pos.y())
+            ):
                 self.page_prev_requested.emit()
                 return
-            if self._next_btn_rect.contains(pos.x(), pos.y()):
+            if self._next_btn_rect.contains(pos.x(), pos.y()) or (
+                self._exp_next_btn_rect.isValid() and self._exp_next_btn_rect.contains(pos.x(), pos.y())
+            ):
                 self.page_next_requested.emit()
                 return
             if self._menu_btn_rect.contains(pos.x(), pos.y()):
-                self.menu_clicked.emit()
+                self.expand_toggled.emit()
                 return
             idx = self._hit_test_candidate(pos)
             if idx >= 0:
-                self.candidate_clicked.emit(idx)
+                if self._expanded:
+                    self.candidate_global_clicked.emit(idx)
+                else:
+                    self.candidate_clicked.emit(idx)
+                return
+            g_idx = self._hit_test_expanded_candidate(pos)
+            if g_idx >= 0:
+                self.candidate_global_clicked.emit(g_idx)
                 return
         super().mouseReleaseEvent(event)
 
-    def _show_memory_context_menu(self, idx: int, global_pos: QPoint) -> None:
-        cand = self._candidates[idx]
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y()
+        if delta < 0:
+            self.page_next_requested.emit()
+        elif delta > 0:
+            self.page_prev_requested.emit()
+        event.accept()
+
+    def _show_memory_context_menu(self, idx: int, global_pos: QPoint, is_global: bool = False) -> None:
+        cands = self._all_candidates if is_global else self._candidates
+        cand = cands[idx]
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         pin_label = "取消置顶" if cand.pinned else "置顶记忆"
         act_pin = QAction(pin_label, menu)
         act_forget = QAction("忘掉此词", menu)
-        act_pin.triggered.connect(lambda: self.pin_requested.emit(idx))
-        act_forget.triggered.connect(lambda: self.forget_requested.emit(idx))
+        if is_global:
+            act_pin.triggered.connect(lambda: self.pin_global_requested.emit(idx))
+            act_forget.triggered.connect(lambda: self.forget_global_requested.emit(idx))
+        else:
+            act_pin.triggered.connect(lambda: self.pin_requested.emit(idx))
+            act_forget.triggered.connect(lambda: self.forget_requested.emit(idx))
         menu.addAction(act_pin)
         menu.addAction(act_forget)
         menu.exec(global_pos)

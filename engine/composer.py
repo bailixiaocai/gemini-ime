@@ -28,6 +28,8 @@ CN_PUNCT_MAP: dict[str, str] = {
 }
 
 ASCII_WORD_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-@/:")
+DEFAULT_MAX_RESULTS = 40
+EXPANDED_MAX_RESULTS = 200
 
 
 @dataclass
@@ -87,6 +89,9 @@ class Composer:
         self.candidates: list[Candidate] = []
         self.page_index: int = 0
         self.selected_index: int = 0
+        self.expanded: bool = False
+        self.expanded_selected_global: int = 0
+        self.on_expanded_nav: Optional[Callable[[str, int], Optional[int]]] = None
 
         self._double_quote_open: bool = True
         self._single_quote_open: bool = True
@@ -151,12 +156,19 @@ class Composer:
         if self.on_state_change:
             self.on_state_change()
 
-    def _refresh_candidates(self) -> None:
+    def _refresh_candidates(self, keep_expanded: bool = False) -> None:
+        if not keep_expanded:
+            self.expanded = False
+            self.expanded_selected_global = 0
         self.page_index = 0
         self.selected_index = 0
+        max_res = EXPANDED_MAX_RESULTS if self.expanded else DEFAULT_MAX_RESULTS
+        mem_limit = 60 if self.expanded else 8
         if self.is_chinese:
             if not self.composition:
                 self.candidates = []
+                self.expanded = False
+                self.expanded_selected_global = 0
                 return
             if self._is_alnum_composition():
                 cands = [
@@ -166,7 +178,7 @@ class Composer:
                         consume_len=len(self.composition),
                     )
                 ]
-                mem_entries = self.memory_store.query_memory(self.composition, mode="en", limit=8)
+                mem_entries = self.memory_store.query_memory(self.composition, mode="en", limit=mem_limit)
                 for m in mem_entries:
                     if m.text != self.composition:
                         cands.append(
@@ -180,13 +192,16 @@ class Composer:
                             )
                         )
                 self.candidates = cands
-                return
-            self.candidates = self._build_cn_candidates(self.composition)
+            else:
+                self.candidates = self._build_cn_candidates(self.composition, max_results=max_res)
         else:
             if not self.english_popup_enabled or len(self.en_buffer) < 2:
                 self.candidates = []
+                self.expanded = False
+                self.expanded_selected_global = 0
                 return
-            mem_entries = self.memory_store.query_memory(self.en_buffer, mode="en", limit=15)
+            en_limit = 60 if self.expanded else 15
+            mem_entries = self.memory_store.query_memory(self.en_buffer, mode="en", limit=en_limit)
             self.candidates = [
                 Candidate(
                     text=m.text,
@@ -198,10 +213,15 @@ class Composer:
                 )
                 for m in mem_entries
             ]
+        if keep_expanded and self.candidates:
+            self.expanded_selected_global = max(0, min(self.expanded_selected_global, len(self.candidates) - 1))
+        elif keep_expanded:
+            self.expanded_selected_global = 0
 
-    def _build_cn_candidates(self, query: str) -> list[Candidate]:
-        py_results = self.pinyin_engine.query(query, max_results=40)
-        mem_entries = self.memory_store.query_memory(query, mode="cn", limit=8)
+    def _build_cn_candidates(self, query: str, max_results: int = DEFAULT_MAX_RESULTS) -> list[Candidate]:
+        py_results = self.pinyin_engine.query(query, max_results=max_results)
+        mem_limit = 20 if max_results > DEFAULT_MAX_RESULTS else 8
+        mem_entries = self.memory_store.query_memory(query, mode="cn", limit=mem_limit)
 
         py_cands = [
             Candidate(
@@ -296,6 +316,8 @@ class Composer:
                 self.candidates = []
                 self.page_index = 0
                 self.selected_index = 0
+                self.expanded = False
+                self.expanded_selected_global = 0
             self._notify()
 
     def clear_all_buffers(self) -> None:
@@ -305,6 +327,8 @@ class Composer:
         self.candidates = []
         self.page_index = 0
         self.selected_index = 0
+        self.expanded = False
+        self.expanded_selected_global = 0
         self._notify()
 
     def toggle_enabled(self) -> bool:
@@ -330,6 +354,8 @@ class Composer:
         self.candidates = []
         self.page_index = 0
         self.selected_index = 0
+        self.expanded = False
+        self.expanded_selected_global = 0
         self._notify()
         return ComposerAction(commit_text=commit, consumed=False, state_changed=True)
 
@@ -360,6 +386,8 @@ class Composer:
             self.locked_segments = []
             self.en_buffer = ""
             self.candidates = []
+            self.expanded = False
+            self.expanded_selected_global = 0
         self._notify()
 
     def set_context_flags(self, is_password: bool, is_ignored: bool) -> None:
@@ -371,15 +399,41 @@ class Composer:
             self.locked_segments = []
             self.en_buffer = ""
             self.candidates = []
+            self.expanded = False
+            self.expanded_selected_global = 0
             changed = True
         if changed:
             self._notify()
 
-    def select_candidate(self, index_in_page: int) -> ComposerAction:
-        page = self.current_page_candidates()
-        if index_in_page < 0 or index_in_page >= len(page):
-            return ComposerAction(consumed=False, state_changed=False)
-        cand = page[index_in_page]
+    def set_expanded(self, expanded: bool) -> bool:
+        """Expand or collapse the multi-row candidate panel and adjust candidate capacity."""
+        if expanded and not self.popup_visible:
+            self.expanded = False
+            self.expanded_selected_global = 0
+            return False
+        if expanded == self.expanded:
+            return self.expanded
+        if expanded:
+            prev_global = self.page_index * self.page_size + self.selected_index
+            self.expanded = True
+            self._refresh_candidates(keep_expanded=True)
+            self.page_index = 0
+            self.selected_index = 0
+            self.expanded_selected_global = min(prev_global, max(0, len(self.candidates) - 1))
+        else:
+            self.expanded = False
+            self.expanded_selected_global = 0
+            self.page_index = 0
+            self.selected_index = 0
+        self._notify()
+        return self.expanded
+
+    def toggle_expanded(self) -> bool:
+        return self.set_expanded(not self.expanded)
+
+    def _commit_candidate(self, cand: Candidate) -> ComposerAction:
+        self.expanded = False
+        self.expanded_selected_global = 0
 
         if not self.is_chinese:
             buf = self.en_buffer
@@ -453,6 +507,17 @@ class Composer:
         self._notify()
         return ComposerAction(commit_text=full_phrase, consumed=True)
 
+    def select_candidate(self, index_in_page: int) -> ComposerAction:
+        page = self.current_page_candidates()
+        if index_in_page < 0 or index_in_page >= len(page):
+            return ComposerAction(consumed=False, state_changed=False)
+        return self._commit_candidate(page[index_in_page])
+
+    def select_candidate_global(self, global_index: int) -> ComposerAction:
+        if global_index < 0 or global_index >= len(self.candidates):
+            return ComposerAction(consumed=False, state_changed=False)
+        return self._commit_candidate(self.candidates[global_index])
+
     def forget_candidate(self, index_in_page: int) -> bool:
         page = self.current_page_candidates()
         if index_in_page < 0 or index_in_page >= len(page):
@@ -462,7 +527,19 @@ class Composer:
             return False
         removed = self.memory_store.forget_text(cand.text)
         if removed:
-            self._refresh_candidates()
+            self._refresh_candidates(keep_expanded=self.expanded)
+            self._notify()
+        return removed
+
+    def forget_candidate_global(self, global_index: int) -> bool:
+        if global_index < 0 or global_index >= len(self.candidates):
+            return False
+        cand = self.candidates[global_index]
+        if not cand.is_memory:
+            return False
+        removed = self.memory_store.forget_text(cand.text)
+        if removed:
+            self._refresh_candidates(keep_expanded=self.expanded)
             self._notify()
         return removed
 
@@ -475,7 +552,19 @@ class Composer:
             return False
         ok = self.memory_store.set_pinned(cand.text, not cand.pinned)
         if ok:
-            self._refresh_candidates()
+            self._refresh_candidates(keep_expanded=self.expanded)
+            self._notify()
+        return ok
+
+    def toggle_pin_candidate_global(self, global_index: int) -> bool:
+        if global_index < 0 or global_index >= len(self.candidates):
+            return False
+        cand = self.candidates[global_index]
+        if not cand.is_memory:
+            return False
+        ok = self.memory_store.set_pinned(cand.text, not cand.pinned)
+        if ok:
+            self._refresh_candidates(keep_expanded=self.expanded)
             self._notify()
         return ok
 
@@ -500,6 +589,27 @@ class Composer:
         if not page:
             return
         self.selected_index = (self.selected_index + delta) % len(page)
+        self._notify()
+
+    def _handle_expanded_navigation(self, key_name: str) -> None:
+        if not self.candidates:
+            return
+        n = len(self.candidates)
+        nxt: Optional[int] = None
+        if self.on_expanded_nav is not None:
+            nxt = self.on_expanded_nav(key_name, self.expanded_selected_global)
+        else:
+            cur = self.expanded_selected_global
+            if key_name in ("Left", "Up"):
+                nxt = (cur - 1) % n
+            elif key_name in ("Right", "Down"):
+                nxt = (cur + 1) % n
+            elif key_name in ("-", "PageUp"):
+                nxt = max(0, cur - 15)
+            elif key_name in ("=", "PageDown"):
+                nxt = min(n - 1, cur + 15)
+        if nxt is not None:
+            self.expanded_selected_global = max(0, min(n - 1, nxt))
         self._notify()
 
     def _map_cn_punctuation(self, ch: str) -> Optional[str]:
@@ -551,20 +661,37 @@ class Composer:
             return ComposerAction(consumed=False, state_changed=False)
 
         if self.en_popup_visible:
-            if key_name == "Tab":
-                return self.select_candidate(self.selected_index)
-            if key_name == "Esc":
-                self.candidates = []
-                self.page_index = 0
-                self.selected_index = 0
-                self._notify()
-                return ComposerAction(consumed=True, state_changed=True)
-            if key_name in ("Up", "Left"):
-                self.move_selection(-1)
-                return ComposerAction(consumed=True, state_changed=True)
-            if key_name in ("Down", "Right"):
-                self.move_selection(1)
-                return ComposerAction(consumed=True, state_changed=True)
+            if self.expanded:
+                if key_name == "Tab":
+                    return self.select_candidate_global(self.expanded_selected_global)
+                if key_name == "Esc":
+                    self.candidates = []
+                    self.page_index = 0
+                    self.selected_index = 0
+                    self.expanded = False
+                    self.expanded_selected_global = 0
+                    self._notify()
+                    return ComposerAction(consumed=True, state_changed=True)
+                if key_name in ("Up", "Down", "Left", "Right", "PageUp", "PageDown"):
+                    self._handle_expanded_navigation(key_name)
+                    return ComposerAction(consumed=True, state_changed=True)
+            else:
+                if key_name == "Tab":
+                    return self.select_candidate(self.selected_index)
+                if key_name == "Esc":
+                    self.candidates = []
+                    self.page_index = 0
+                    self.selected_index = 0
+                    self.expanded = False
+                    self.expanded_selected_global = 0
+                    self._notify()
+                    return ComposerAction(consumed=True, state_changed=True)
+                if key_name in ("Up", "Left"):
+                    self.move_selection(-1)
+                    return ComposerAction(consumed=True, state_changed=True)
+                if key_name in ("Down", "Right"):
+                    self.move_selection(1)
+                    return ComposerAction(consumed=True, state_changed=True)
 
         # Mirror typed characters without consuming them
         if key_name == "Backspace":
@@ -625,6 +752,8 @@ class Composer:
             self.locked_segments = []
             self.candidates = []
             self.page_index = 0
+            self.expanded = False
+            self.expanded_selected_global = 0
             self._notify()
             return ComposerAction(consumed=True, state_changed=True)
 
@@ -635,17 +764,23 @@ class Composer:
             self.locked_segments = []
             self.candidates = []
             self.page_index = 0
+            self.expanded = False
+            self.expanded_selected_global = 0
             self._learn_text(raw_comp or raw)
             self._notify()
             return ComposerAction(commit_text=raw, consumed=True, state_changed=True)
 
         if key_name == "Space":
             if self.candidates:
+                if self.expanded:
+                    return self.select_candidate_global(self.expanded_selected_global)
                 return self.select_candidate(self.selected_index)
             raw = self.locked_text + self.composition
             self.composition = ""
             self.locked_segments = []
             self.candidates = []
+            self.expanded = False
+            self.expanded_selected_global = 0
             self._learn_text(raw)
             self._notify()
             return ComposerAction(commit_text=raw, consumed=True, state_changed=True)
@@ -679,6 +814,8 @@ class Composer:
                 self.locked_segments = []
                 self.candidates = []
                 self.page_index = 0
+                self.expanded = False
+                self.expanded_selected_global = 0
                 self._notify()
                 return ComposerAction(commit_text=base + char, consumed=True, state_changed=True)
             # Default 'raw_append': keep composition inside candidate box (e.g. dasheng123456|)
@@ -689,9 +826,20 @@ class Composer:
 
         if not shift and key_name in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
             idx = int(key_name) - 1
+            if self.expanded:
+                if idx < min(self.page_size, len(self.candidates)):
+                    return self.select_candidate_global(idx)
+                return ComposerAction(consumed=True, state_changed=False)
             if idx < len(self.current_page_candidates()):
                 return self.select_candidate(idx)
             return ComposerAction(consumed=True, state_changed=False)
+
+        if self.expanded and (
+            key_name in ("Up", "Down", "Left", "Right")
+            or (not shift and key_name in ("-", "=", "PageUp", "PageDown"))
+        ):
+            self._handle_expanded_navigation(key_name)
+            return ComposerAction(consumed=True, state_changed=True)
 
         if not shift and key_name in ("-", "PageUp"):
             self.prev_page()
@@ -719,7 +867,10 @@ class Composer:
         # Any other printable ASCII symbol commits selected candidate + mapped CN punctuation (or full-width/raw char)
         if char and len(char) == 1 and 0x21 <= ord(char) <= 0x7E:
             if self.candidates:
-                act = self.select_candidate(self.selected_index)
+                if self.expanded:
+                    act = self.select_candidate_global(self.expanded_selected_global)
+                else:
+                    act = self.select_candidate(self.selected_index)
                 base = act.commit_text
             else:
                 base = self.locked_text + self.composition
@@ -727,6 +878,8 @@ class Composer:
                 self.locked_segments = []
                 self.candidates = []
                 self.page_index = 0
+                self.expanded = False
+                self.expanded_selected_global = 0
                 self._notify()
             punct = self._map_cn_punctuation(char)
             if punct is None:

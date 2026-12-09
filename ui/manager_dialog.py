@@ -480,7 +480,8 @@ class ManagerDialog(QDialog):
 
         shortcut_lbl = QLabel(
             "常用快捷键：单按 Shift 切换中/英  |  Space 上屏首选  |  1~5 选词  |  Tab 补全记忆词  |  "
-            "Enter 上屏原字母  |  -/= 翻页  |  Ctrl+. 切中英标点  |  Ctrl+Space 暂停/恢复  |  Ctrl+Shift+1~5 忘掉记忆词"
+            "Enter 上屏原字母  |  -/= 翻页  |  点「≡」展开更多候选词（右键「≡」打开设置）  |  "
+            "Ctrl+. 切中英标点  |  Ctrl+Space 暂停/恢复  |  Ctrl+Shift+1~5 忘掉记忆词"
         )
         shortcut_lbl.setWordWrap(True)
         layout.addWidget(shortcut_lbl)

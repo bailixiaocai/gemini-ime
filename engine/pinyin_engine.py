@@ -612,7 +612,7 @@ class PinyinEngine:
         exact_boosts = self.memory_store.get_pinyin_boosts(q) if self.memory_store else {}
 
         # 1. Exact full py_joined match (e.g. 'nihao', 'dasheng', 'hang', 'le')
-        exact_rows = self._fetch_by_py_joined(q, limit=30)
+        exact_rows = self._fetch_by_py_joined(q, limit=max(30, max_results))
         if exact_rows or exact_boosts or user_phrase_full_cnt:
             scored_exact = []
             seen_exact_words: set[str] = set()
@@ -692,7 +692,7 @@ class PinyinEngine:
 
         # 5. Initials (简拼) match e.g. 'nh' -> '你好', 'mfy' -> '没反应'
         if 2 <= len(q) <= 6 and q.isalpha():
-            init_rows = self._fetch_by_initials(q, limit=20)
+            init_rows = self._fetch_by_initials(q, limit=max(20, min(80, max_results // 2)))
             scored_init = []
             seen_init_words: set[str] = set()
             for word, py_j, freq in init_rows:
@@ -724,14 +724,14 @@ class PinyinEngine:
         if syllables and leftover:
             spaced_prefix = " ".join(syllables) + " " + leftover + "%"
             prefix_rows = self._fetch_by_py_spaced_prefix(
-                spaced_prefix, max_chars=len(syllables) + 2, limit=20
+                spaced_prefix, max_chars=len(syllables) + 2, limit=max(20, min(60, max_results // 3))
             )
             for word, py_j, freq in prefix_rows:
                 add_cand(word, py_j, len(q), 40.0 + self._base_freq_score(freq))
 
         # 7. Partial leading syllable single-char match when no full syllable yet
         if not syllables and len(q) <= 5:
-            single_rows = self._fetch_single_prefix(q + "%", limit=25)
+            single_rows = self._fetch_single_prefix(q + "%", limit=max(25, min(100, max_results)))
             for word, py_j, freq in single_rows:
                 add_cand(word, py_j, len(q), 30.0 + self._base_freq_score(freq))
 
@@ -742,7 +742,7 @@ class PinyinEngine:
                 prefix_py = "".join(syllables)
                 p_boosts = self.memory_store.get_pinyin_boosts(prefix_py) if self.memory_store else {}
                 scored_sub = []
-                for word, freq, _ in self._fetch_by_py_joined(prefix_py, limit=10):
+                for word, freq, _ in self._fetch_by_py_joined(prefix_py, limit=max(10, min(40, max_results // 4))):
                     b = p_boosts.get(word, 0)
                     scored_sub.append((22.0 + self._base_freq_score(freq) + self._user_boost_bonus(b), word))
                 scored_sub.sort(key=lambda x: x[0], reverse=True)
@@ -768,7 +768,7 @@ class PinyinEngine:
             if first_syl != q:
                 f_boosts = self.memory_store.get_pinyin_boosts(first_syl) if self.memory_store else {}
                 scored_first = []
-                for word, freq, _ in self._fetch_by_py_joined(first_syl, limit=20):
+                for word, freq, _ in self._fetch_by_py_joined(first_syl, limit=max(20, min(100, max_results // 2))):
                     b = f_boosts.get(word, 0)
                     scored_first.append((10.0 + self._base_freq_score(freq) + self._user_boost_bonus(b), word))
                 scored_first.sort(key=lambda x: x[0], reverse=True)
