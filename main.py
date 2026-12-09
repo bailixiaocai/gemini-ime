@@ -115,6 +115,7 @@ class GeminiIMEApp:
             on_active_changed=lambda act: self.signaler.tsf_active_changed.emit(act)
         )
         self.hook = KeyboardMouseHook(on_wakeup=lambda: self.signaler.hook_wakeup.emit())
+        self._last_cn_punct_default = bool(self.config.get("cn_punct_default", True))
 
         self._connect_ui_signals()
         self.composer.on_state_change = self._sync_all_ui
@@ -153,6 +154,11 @@ class GeminiIMEApp:
         anim = bool(self.config.get("animation_enabled", True))
         sprites = self.config.get("custom_sprites", {})
 
+        self.composer.page_size = max(3, min(9, int(self.config.get("page_size", 5))))
+        cn_def = bool(self.config.get("cn_punct_default", True))
+        if cn_def != self._last_cn_punct_default:
+            self._last_cn_punct_default = cn_def
+            self.composer.cn_punct = cn_def
         self.composer.english_popup_enabled = bool(self.config.get("english_popup_enabled", True))
         self.composer.auto_learn_enabled = bool(self.config.get("auto_learn_enabled", True))
         self.composer.password_heuristic_enabled = bool(
@@ -172,6 +178,12 @@ class GeminiIMEApp:
             self.status_bar.show()
         else:
             self.status_bar.hide()
+
+        if not self.smoke_test:
+            if bool(self.config.get("show_tray_icon", False)):
+                self.tray.show()
+            else:
+                self.tray.hide()
 
         self._sync_all_ui()
 

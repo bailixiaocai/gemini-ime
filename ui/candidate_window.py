@@ -1,9 +1,10 @@
 """Sogou-style Gemini candidate window with inset pre-edit panel, seamless catgirl portrait, and dark/light themes."""
 
+import math
 import os
 from typing import Optional
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QBrush,
@@ -137,13 +138,28 @@ class CandidateWindow(QWidget):
         self._card_w = 290
         self._card_h = 82
 
+        self._anim_phase: float = 0.0
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(55)
+        self._anim_timer.timeout.connect(self._on_anim_tick)
+
         self.reload_sprites()
+
+    def _on_anim_tick(self) -> None:
+        if not self.animation_enabled or not self.isVisible():
+            self._anim_timer.stop()
+            return
+        self._anim_phase = (self._anim_phase + 0.14) % (math.pi * 2.0)
+        self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         apply_no_activate_style(int(self.winId()))
+        if self.animation_enabled and not self._anim_timer.isActive():
+            self._anim_timer.start()
 
     def hideEvent(self, event) -> None:
+        self._anim_timer.stop()
         self._user_dragged = False
         self._drag_origin = None
         self._press_pos = None
@@ -232,6 +248,12 @@ class CandidateWindow(QWidget):
             self.layout_mode = layout_mode
         if animation_enabled is not None:
             self.animation_enabled = bool(animation_enabled)
+            if self.animation_enabled and self.isVisible():
+                if not self._anim_timer.isActive():
+                    self._anim_timer.start()
+            elif not self.animation_enabled:
+                self._anim_timer.stop()
+                self._anim_phase = 0.0
         self._recalculate_geometry()
         self.update()
 
@@ -811,33 +833,43 @@ class CandidateWindow(QWidget):
             if chibi_alpha > 0.02:
                 ideal_x = text_end_x + avail_w * 0.56 - chibi_w / 2.0
                 chibi_x = max(text_end_x + 10.0, min(inner.right() - chibi_w - 8.0, ideal_x))
-                chibi_y = div_y - chibi_h + 2.0
-                chibi_box = QRectF(chibi_x, chibi_y, chibi_w, chibi_h)
+                bob_dy = ((math.sin(self._anim_phase) + 1.0) * 1.05) if self.animation_enabled else 0.0
+                chibi_y = div_y - chibi_h + 1.6 + bob_dy
+                chibi_box = QRectF(chibi_x, div_y - chibi_h + 2.0, chibi_w, chibi_h)
 
                 p.save()
-                p.setClipPath(outer_clip)
+                chibi_clip = QPainterPath()
+                chibi_clip.addRect(QRectF(0.0, 0.0, float(self.width()), div_y + 1.8))
+                p.setClipPath(outer_clip.intersected(chibi_clip))
                 p.setOpacity(chibi_alpha)
                 p.drawPixmap(
                     QRectF(chibi_x, chibi_y, chibi_w, chibi_h),
                     chibi_pm,
                     QRectF(0.0, 0.0, float(chibi_pm.width()), float(chibi_pm.height())),
                 )
+                p.restore()
 
                 # Excited memory-hit sparkles around chibi
                 if self._sprite_state == "excited":
+                    p.save()
+                    p.setClipPath(outer_clip)
+                    p.setOpacity(chibi_alpha)
                     if self.theme == "gemini_dark":
                         s_c1 = QColor(125, 211, 252, 240)
                         s_c2 = QColor(253, 230, 138, 225)
                     else:
                         s_c1 = QColor(253, 224, 71, 240)
                         s_c2 = QColor(244, 114, 182, 235)
+                    tw1 = (1.0 + 0.16 * math.sin(self._anim_phase)) if self.animation_enabled else 1.0
+                    tw2 = (1.0 + 0.16 * math.sin(self._anim_phase + 2.1)) if self.animation_enabled else 1.0
+                    tw3 = (1.0 + 0.18 * math.sin(self._anim_phase + 4.2)) if self.animation_enabled else 1.0
                     if chibi_x - 10.0 > text_end_x + 4.0:
-                        draw_gemini_star(p, chibi_x - 7.0, inner.top() + 11.0, 5.2, s_c1, s_c2)
+                        draw_gemini_star(p, chibi_x - 7.0, inner.top() + 11.0, 5.2 * tw1, s_c1, s_c2)
                     if chibi_x + chibi_w + 9.0 < inner.right() - 4.0:
-                        draw_gemini_star(p, chibi_x + chibi_w + 6.0, inner.top() + 13.0, 5.8, s_c2, s_c1)
+                        draw_gemini_star(p, chibi_x + chibi_w + 6.0, inner.top() + 13.0, 5.8 * tw2, s_c2, s_c1)
                     if chibi_x - 16.0 > text_end_x + 4.0:
-                        draw_gemini_star(p, chibi_x - 15.0, inner.top() + 23.0, 3.6, s_c2, s_c1)
-                p.restore()
+                        draw_gemini_star(p, chibi_x - 15.0, inner.top() + 23.0, 3.6 * tw3, s_c2, s_c1)
+                    p.restore()
 
         # Subtle constellation line decoration in Gemini Zodiac dark mode (open left-center banner area)
         if self.theme == "gemini_dark" and avail_w >= 80.0:
@@ -874,12 +906,20 @@ class CandidateWindow(QWidget):
                 (inner.right() - 15.0, inner.top() + 12.0, 4.5, pal["star2"], pal["star1"]),
                 (text_end_x + avail_w * 0.80, inner.top() + 22.0, 3.2, pal["star1"], pal["star2"]),
             ]
-            for sx, sy, sr, sc1, sc2 in star_spots:
+            for s_idx, (sx, sy, sr, sc1, sc2) in enumerate(star_spots):
                 if sx - sr <= text_end_x + 2.0 or sx + sr >= inner.right() - 4.0:
                     continue
                 if chibi_box is not None and chibi_box.adjusted(-6, -4, 6, 4).contains(sx, sy):
                     continue
-                draw_gemini_star(p, sx, sy, sr, sc1, sc2)
+                if self.animation_enabled:
+                    pulse = 0.5 + 0.5 * math.sin(self._anim_phase + s_idx * 1.85)
+                    eff_r = sr * (0.86 + 0.28 * pulse)
+                    p.save()
+                    p.setOpacity(0.68 + 0.32 * pulse)
+                    draw_gemini_star(p, sx, sy, eff_r, sc1, sc2)
+                    p.restore()
+                else:
+                    draw_gemini_star(p, sx, sy, sr, sc1, sc2)
 
         # Outer thin border
         p.setPen(QPen(pal["border"], 1.1))

@@ -55,6 +55,17 @@ class TestGeminiUISmoke(unittest.TestCase):
                     win.repaint()
                     self.assertGreater(win.width(), 200)
                     self.assertGreater(win.height(), 80)
+        # Breathing float animation advances phase when enabled & resets when disabled
+        win.set_appearance(animation_enabled=True)
+        win.show()
+        self.app.processEvents()
+        p0 = win._anim_phase
+        win._on_anim_tick()
+        self.assertNotEqual(win._anim_phase, p0)
+        win.repaint()
+        win.set_appearance(animation_enabled=False)
+        self.assertEqual(win._anim_phase, 0.0)
+
         # Legacy 'light' theme falls back safely to 'dark'
         win.set_appearance(theme="light")
         self.assertEqual(win.theme, "dark")
@@ -89,25 +100,51 @@ class TestGeminiUISmoke(unittest.TestCase):
             bar.close()
 
             dlg = ManagerDialog(cfg, mem)
+            self.assertEqual(dlg.tabs.count(), 6)
+            self.assertEqual(len(dlg.nav_buttons), 6)
             self.assertEqual(dlg.theme_combo.count(), 2)
-            self.assertEqual(dlg.theme_combo.itemData(0), "dark")
-            self.assertEqual(dlg.theme_combo.itemData(1), "gemini_dark")
+            self.assertIn("dark", dlg.theme_cards)
+            self.assertIn("gemini_dark", dlg.theme_cards)
+
             from config import resolve_sprite_path
             self.assertTrue(os.path.exists(resolve_sprite_path("excited_zodiac")))
             self.assertTrue(os.path.exists(resolve_sprite_path("english_zodiac")))
-            cfg.set("theme", "gemini_dark")
-            dlg.sync_from_config()
-            dlg.apply_theme()
-            self.assertIn("#0B1124", dlg.styleSheet())
+
+            # Instant theme card switch updates config, stylesheet, and wide status_bg preview
+            dlg._on_theme_card_clicked("gemini_dark")
+            self.assertEqual(cfg.get("theme"), "gemini_dark")
+            self.assertTrue(dlg.theme_cards["gemini_dark"].selected)
+            self.assertIn("#0A1022", dlg.styleSheet())
+            self.assertGreater(
+                dlg._sprite_previews["status_bg"].width(),
+                dlg._sprite_previews["status_bg"].height(),
+            )
             for skey in ("cand_portrait", "status_bg", "excited", "english"):
                 pm = dlg._sprite_previews[skey].pixmap()
                 self.assertIsNotNone(pm)
                 self.assertFalse(pm.isNull())
+
+            # Instant boolean & ignored-app list updates save immediately
+            dlg.chk_fuzzy.setChecked(True)
+            self.assertTrue(cfg.get("fuzzy_pinyin_enabled"))
+            dlg.ignored_add_edit.setText("notepad.exe")
+            dlg._on_add_ignored_app()
+            self.assertIn("notepad.exe", cfg.get("ignored_apps"))
+
+            # Step through all 6 pages cleanly
+            dlg.show()
+            for page_i in range(dlg.tabs.count()):
+                dlg.set_page(page_i)
+                self.app.processEvents()
+                dlg.repaint()
+
+            dlg.set_page(0)
             dlg.refresh_memory_table()
             self.assertEqual(dlg.mem_table.rowCount(), 1)
             mem.add_or_update_custom("https://gemini.google.com", kind="url", pinned=True)
             dlg.refresh_memory_table()
             self.assertEqual(dlg.mem_table.rowCount(), 2)
+            self.assertEqual(dlg.lbl_mem_count.text(), "共 2 条")
             dlg.close()
             mem.close()
 
