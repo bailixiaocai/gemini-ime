@@ -5,13 +5,13 @@ import os
 import shutil
 import sys
 from collections import deque
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from scripts.process_catgirl_skin import remove_outer_white_bg
+from scripts.process_catgirl_skin import _draw_four_point_star, remove_outer_white_bg
 
 SPRITE_OUT_DIR = os.path.join(ROOT_DIR, "assets", "sprites")
 SOURCE_ART = os.path.join(SPRITE_OUT_DIR, "source_gemini_zodiac.jpg")
@@ -162,6 +162,63 @@ def make_chibi_peek_zodiac(src_path: str, target_h: int = 300) -> Image.Image:
     return cutout.resize((out_w, target_h), Image.Resampling.LANCZOS)
 
 
+def make_excited_zodiac(portrait: Image.Image) -> Image.Image:
+    """Create cold starry-blue excited memory-hit variant of the Gemini Goddess portrait."""
+    base = portrait.copy()
+    w, h = base.size
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+
+    stars = [
+        (int(w * 0.11), int(h * 0.14), 24, (125, 211, 252, 240)),
+        (int(w * 0.89), int(h * 0.13), 28, (253, 230, 138, 240)),
+        (int(w * 0.08), int(h * 0.50), 18, (167, 139, 250, 235)),
+        (int(w * 0.92), int(h * 0.54), 20, (125, 211, 252, 235)),
+        (int(w * 0.22), int(h * 0.08), 14, (255, 255, 255, 235)),
+        (int(w * 0.14), int(h * 0.80), 18, (253, 230, 138, 230)),
+    ]
+    for sx, sy, sr, col in stars:
+        gd.ellipse((sx - sr * 1.4, sy - sr * 1.4, sx + sr * 1.4, sy + sr * 1.4), fill=(col[0], col[1], col[2], 80))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=8))
+    gd = ImageDraw.Draw(glow)
+    for sx, sy, sr, col in stars:
+        _draw_four_point_star(gd, sx, sy, sr, fill=col, outline=(255, 255, 255, 225))
+    return Image.alpha_composite(base, glow)
+
+
+def make_english_zodiac(portrait: Image.Image) -> Image.Image:
+    """Create cold starry-blue English-mode variant of the Gemini Goddess portrait with EN badge."""
+    base = portrait.copy()
+    w, h = base.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+
+    _draw_four_point_star(od, w * 0.87, h * 0.14, 24, fill=(125, 211, 252, 240), outline=(255, 255, 255, 225))
+    scale = 2
+    badge_w, badge_h = 116, 50
+    badge_img = Image.new("RGBA", (badge_w * scale, badge_h * scale), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(badge_img)
+    bd.rounded_rectangle(
+        (3, 3, badge_w * scale - 4, badge_h * scale - 4),
+        radius=25 * scale,
+        fill=(29, 78, 216, 240),
+        outline=(125, 211, 252, 245),
+        width=6,
+    )
+    try:
+        font = ImageFont.truetype("msyhbd.ttc", 28 * scale)
+    except Exception:
+        font = ImageFont.load_default()
+    tb = bd.textbbox((0, 0), "EN", font=font)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    tx = (badge_w * scale - tw) / 2 - tb[0]
+    ty = (badge_h * scale - th) / 2 - tb[1]
+    bd.text((tx, ty), "EN", fill=(255, 255, 255, 255), font=font)
+    badge_small = badge_img.resize((badge_w, badge_h), Image.Resampling.LANCZOS)
+    overlay.paste(badge_small, (w - badge_w - 20, h - badge_h - 22), badge_small)
+    return Image.alpha_composite(base, overlay)
+
+
 def process(art_path: str = "", chibi_path: str = SOURCE_CHIBI) -> None:
     os.makedirs(SPRITE_OUT_DIR, exist_ok=True)
     if not art_path:
@@ -173,6 +230,12 @@ def process(art_path: str = "", chibi_path: str = SOURCE_CHIBI) -> None:
     cand_portrait = make_cand_portrait_zodiac(art_img, size=600)
     cand_portrait.save(os.path.join(SPRITE_OUT_DIR, "gemini_cand_portrait_zodiac.png"), "PNG")
 
+    excited_zodiac = make_excited_zodiac(cand_portrait)
+    excited_zodiac.save(os.path.join(SPRITE_OUT_DIR, "gemini_excited_zodiac.png"), "PNG")
+
+    english_zodiac = make_english_zodiac(cand_portrait)
+    english_zodiac.save(os.path.join(SPRITE_OUT_DIR, "gemini_english_zodiac.png"), "PNG")
+
     status_bg = make_status_bg_zodiac(art_img, width=828, height=468)
     status_bg.save(os.path.join(SPRITE_OUT_DIR, "gemini_status_bg_zodiac.png"), "PNG")
 
@@ -181,6 +244,7 @@ def process(art_path: str = "", chibi_path: str = SOURCE_CHIBI) -> None:
 
     print(
         f"Processed HD zodiac skin: cand_portrait={cand_portrait.size}, "
+        f"excited={excited_zodiac.size}, english={english_zodiac.size}, "
         f"status_bg={status_bg.size}, chibi_peek={chibi.size}"
     )
 

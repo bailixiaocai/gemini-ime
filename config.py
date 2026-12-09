@@ -80,7 +80,9 @@ DEFAULT_CONFIG: dict = {
     "custom_sprites": {
         "normal": "",
         "excited": "",
+        "excited_zodiac": "",
         "english": "",
+        "english_zodiac": "",
         "avatar": "",
         "status_bg": "",
         "status_bg_dark": "",

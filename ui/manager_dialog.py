@@ -323,6 +323,9 @@ class ManagerDialog(QDialog):
         self.theme_combo = QComboBox()
         self.theme_combo.addItem("粉紫星穹深色（猫娘）", "dark")
         self.theme_combo.addItem("双子座娘·星蓝暗夜", "gemini_dark")
+        self.theme_combo.currentIndexChanged.connect(
+            lambda: self._refresh_sprite_previews(self.theme_combo.currentData())
+        )
 
         self.layout_combo = QComboBox()
         self.layout_combo.addItem("横排候选栏（搜狗风格）", "horizontal")
@@ -375,12 +378,16 @@ class ManagerDialog(QDialog):
 
         self.tabs.addTab(tab, "皮肤与外观")
 
-    def _refresh_sprite_previews(self) -> None:
+    def _refresh_sprite_previews(self, theme_override: Optional[str] = None) -> None:
         custom = self.config.get("custom_sprites", {})
-        theme = normalize_theme(self.config.get("theme", "dark"))
+        theme = normalize_theme(theme_override if theme_override is not None else self.config.get("theme", "dark"))
         for state, lbl in self._sprite_previews.items():
             lookup_state = state
-            if theme == "gemini_dark" and state in ("cand_portrait", "status_bg") and not (custom.get(state) or "").strip():
+            if (
+                theme == "gemini_dark"
+                and state in ("cand_portrait", "status_bg", "excited", "english")
+                and not (custom.get(state) or "").strip()
+            ):
                 lookup_state = f"{state}_zodiac"
             elif theme == "dark" and state in ("cand_portrait", "status_bg") and not (custom.get(state) or "").strip():
                 lookup_state = f"{state}_dark"

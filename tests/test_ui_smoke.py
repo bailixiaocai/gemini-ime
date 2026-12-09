@@ -92,10 +92,17 @@ class TestGeminiUISmoke(unittest.TestCase):
             self.assertEqual(dlg.theme_combo.count(), 2)
             self.assertEqual(dlg.theme_combo.itemData(0), "dark")
             self.assertEqual(dlg.theme_combo.itemData(1), "gemini_dark")
+            from config import resolve_sprite_path
+            self.assertTrue(os.path.exists(resolve_sprite_path("excited_zodiac")))
+            self.assertTrue(os.path.exists(resolve_sprite_path("english_zodiac")))
             cfg.set("theme", "gemini_dark")
             dlg.sync_from_config()
             dlg.apply_theme()
             self.assertIn("#0B1124", dlg.styleSheet())
+            for skey in ("cand_portrait", "status_bg", "excited", "english"):
+                pm = dlg._sprite_previews[skey].pixmap()
+                self.assertIsNotNone(pm)
+                self.assertFalse(pm.isNull())
             dlg.refresh_memory_table()
             self.assertEqual(dlg.mem_table.rowCount(), 1)
             mem.add_or_update_custom("https://gemini.google.com", kind="url", pinned=True)
