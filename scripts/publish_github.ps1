@@ -133,6 +133,8 @@ if ($Pending) {
     git commit -m "Release v$Version`: $Notes"
     if ($LASTEXITCODE -ne 0) { throw "git commit 失败。" }
 }
+$ErrorActionPreference = "Continue"
+$prevPref = "Continue"
 git push origin main
 if ($LASTEXITCODE -ne 0) { throw "git push 失败。" }
 
@@ -150,10 +152,17 @@ if (-not (Test-Path $AsciiSetup)) {
     throw "找不到用于上传的安装包: $AsciiSetup"
 }
 
-gh release view "v$Version" *> $null
-if ($LASTEXITCODE -eq 0) {
+$relExists = $false
+try {
+    $null = & gh release view "v$Version" 2>$null
+    $relExists = ($LASTEXITCODE -eq 0)
+} catch {
+    $relExists = $false
+}
+if ($relExists) {
     Write-Host "Release v$Version 已存在，正在更新 Release 说明并覆盖上传安装包..." -ForegroundColor Yellow
     gh release edit "v$Version" --title "Gemini 智能输入法 v$Version" --notes $ReleaseBody
+    if ($LASTEXITCODE -ne 0) { throw "GitHub Release 更新说明失败。" }
     gh release upload "v$Version" $AsciiSetup --clobber
 } else {
     gh release create "v$Version" $AsciiSetup --title "Gemini 智能输入法 v$Version" --notes $ReleaseBody
