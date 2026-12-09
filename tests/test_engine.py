@@ -389,6 +389,46 @@ class TestGeminiIMEEngine(unittest.TestCase):
         self.assertFalse(self.composer.expanded)
         self.assertFalse(self.composer.has_composition)
 
+    def test_pure_initials_combination_and_segmented_locking(self) -> None:
+        # 1) Typing 'kyl' directly ranks '可以了' on page 1 above obscure dict words
+        for ch in "kyl":
+            self.composer.handle_key(ch, ch)
+        page1_words = [c.text for c in self.composer.current_page_candidates()]
+        self.assertIn("可以了", page1_words)
+        all_words = [c.text for c in self.composer.candidates]
+        self.assertLess(all_words.index("可以了"), all_words.index("阔叶林"))
+
+        # 2) Segmented 2+1 locking on 'kyl': pick '可以' (consume_len=2) -> locks '可以 l|' -> pick '了' -> commits '可以了'
+        idx_keyi = next(i for i, c in enumerate(self.composer.candidates) if c.text == "可以")
+        lock1 = self.composer.select_candidate_global(idx_keyi)
+        self.assertTrue(lock1.consumed)
+        self.assertEqual(lock1.commit_text, "")
+        self.assertEqual(self.composer.locked_text, "可以")
+        self.assertEqual(self.composer.composition, "l")
+        idx_le = next(i for i, c in enumerate(self.composer.candidates) if c.text == "了")
+        fin1 = self.composer.select_candidate_global(idx_le)
+        self.assertEqual(fin1.commit_text, "可以了")
+        self.assertFalse(self.composer.has_composition)
+
+        # 3) Segmented 1+1+1 locking on 'kyl': pick '可' -> locks '可 yl|' -> pick '以' -> locks '可以 l|' -> pick '了' -> '可以了'
+        for ch in "kyl":
+            self.composer.handle_key(ch, ch)
+        idx_ke = next(i for i, c in enumerate(self.composer.candidates) if c.text == "可")
+        self.composer.select_candidate_global(idx_ke)
+        self.assertEqual(self.composer.locked_text, "可")
+        self.assertEqual(self.composer.composition, "yl")
+
+        idx_yi = next(i for i, c in enumerate(self.composer.candidates) if c.text == "以")
+        self.composer.select_candidate_global(idx_yi)
+        self.assertEqual(self.composer.locked_text, "可以")
+        self.assertEqual(self.composer.composition, "l")
+
+        idx_le2 = next(i for i, c in enumerate(self.composer.candidates) if c.text == "了")
+        fin2 = self.composer.select_candidate_global(idx_le2)
+        self.assertEqual(fin2.commit_text, "可以了")
+        self.assertFalse(self.composer.has_composition)
+        self.assertEqual(self.pinyin.query("kyl")[0].word, "可以了")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -352,31 +352,48 @@ class PinyinEngine:
         )
 
     def _combine_initials(self, q: str, limit: int = 8) -> list[tuple[str, str, float]]:
-        """Dynamically combine 2-3 high-frequency word/char segments for initials like 'mfy'."""
+        """Dynamically combine 2-3 high-frequency word/char segments for initials like 'kyl' or 'mfy'."""
         n = len(q)
         if not (2 <= n <= 5 and q.isalpha()):
+            return []
+        if n == 2 and len(self._fetch_by_initials(q, limit=5)) >= 5:
             return []
 
         def pool_for(sub: str) -> list[tuple[str, str, int]]:
             if len(sub) == 1:
                 return list(self._fetch_top_chars_by_initial(sub, limit=4))
-            # For 2+ letters prefer multi-char words matching initials
             res = [r for r in self._fetch_by_initials(sub, limit=5) if len(r[0]) == len(sub)]
             return res[:4]
 
-        combos: list[tuple[str, str, float]] = []
-        # 2-part splits (e.g. 'm'+'fy', 'mf'+'y')
+        def score_parts(parts: list[tuple[str, str, int]]) -> float:
+            logs = [math.log(max(f, 1) + 1.0) for _, _, f in parts]
+            avg_log = sum(logs) / len(logs)
+            min_log = min(logs)
+            word_bonus = sum(1.8 * (len(w) - 1) for w, _, _ in parts)
+            split_penalty = 2.2 * (len(parts) - 1)
+            return 0.65 * avg_log + 0.35 * min_log + word_bonus - split_penalty
+
+        best_by_word: dict[str, tuple[str, str, float]] = {}
+
+        def record_combo(parts: list[tuple[str, str, int]]) -> None:
+            word = "".join(w for w, _, _ in parts)
+            py_j = "".join(py for _, py, _ in parts)
+            sc = score_parts(parts)
+            prev = best_by_word.get(word)
+            if prev is None or sc > prev[2]:
+                best_by_word[word] = (word, py_j, sc)
+
+        # 2-part splits (e.g. 'ky'+'l', 'k'+'yl')
         for k in range(1, n):
             p1 = pool_for(q[:k])
             p2 = pool_for(q[k:])
             if not p1 or not p2:
                 continue
-            for w1, py1, f1 in p1[:3]:
-                for w2, py2, f2 in p2[:3]:
-                    score = math.log(max(f1, 1) + 1.0) + math.log(max(f2, 1) + 1.0)
-                    combos.append((w1 + w2, py1 + py2, score))
+            for part1 in p1[:3]:
+                for part2 in p2[:3]:
+                    record_combo([part1, part2])
 
-        # 3-part splits for 3-4 letter initials (e.g. 'm'+'f'+'y')
+        # 3-part splits for 3-4 letter initials (e.g. 'k'+'y'+'l')
         if n in (3, 4):
             for i in range(1, n - 1):
                 for j in range(i + 1, n):
@@ -385,17 +402,12 @@ class PinyinEngine:
                     p3 = pool_for(q[j:])
                     if not p1 or not p2 or not p3:
                         continue
-                    for w1, py1, f1 in p1[:2]:
-                        for w2, py2, f2 in p2[:2]:
-                            for w3, py3, f3 in p3[:2]:
-                                score = (
-                                    math.log(max(f1, 1) + 1.0)
-                                    + math.log(max(f2, 1) + 1.0)
-                                    + math.log(max(f3, 1) + 1.0)
-                                    - 2.5
-                                )
-                                combos.append((w1 + w2 + w3, py1 + py2 + py3, score))
+                    for part1 in p1[:2]:
+                        for part2 in p2[:2]:
+                            for part3 in p3[:2]:
+                                record_combo([part1, part2, part3])
 
+        combos = list(best_by_word.values())
         combos.sort(key=lambda x: x[2], reverse=True)
         return combos[:limit]
 
@@ -690,7 +702,7 @@ class PinyinEngine:
                     )
                     insert_at += 1
 
-        # 5. Initials (简拼) match e.g. 'nh' -> '你好', 'mfy' -> '没反应'
+        # 5. Initials (简拼) match e.g. 'nh' -> '你好', 'mfy' -> '没反应', 'kyl' -> '可以了'
         if 2 <= len(q) <= 6 and q.isalpha():
             init_rows = self._fetch_by_initials(q, limit=max(20, min(80, max_results // 2)))
             scored_init = []
@@ -704,8 +716,20 @@ class PinyinEngine:
                 scored_init.append((sc, word, py_j))
             for u_word, (u_py, u_cnt) in user_phrase_init_cnt.items():
                 if u_word not in seen_init_words:
-                    sc = 50.0 + 2.4 + self._user_boost_bonus(u_cnt)
+                    seen_init_words.add(u_word)
+                    sc = 50.0 + 3.2 + self._user_boost_bonus(u_cnt)
                     scored_init.append((sc, u_word, u_py))
+
+            if (len(q) >= 3 or len(init_rows) < 5) and (time.perf_counter() - t0) < 0.025:
+                comb_limit = 6 if max_results <= 40 else 14
+                for word, py_j, comb_sc in self._combine_initials(q, limit=comb_limit):
+                    if word not in seen_init_words:
+                        seen_init_words.add(word)
+                        u_cnt = user_phrase_init_cnt.get(word, (py_j, 0))[1]
+                        p_cnt = self.memory_store.get_pinyin_boosts(py_j).get(word, 0) if self.memory_store else 0
+                        boost = max(u_cnt, p_cnt)
+                        scored_init.append((42.0 + comb_sc + self._user_boost_bonus(boost), word, py_j))
+
             scored_init.sort(key=lambda x: x[0], reverse=True)
             for sc, word, py_j in scored_init:
                 add_cand(word, py_j, len(q), sc)
@@ -713,8 +737,6 @@ class PinyinEngine:
             if (time.perf_counter() - t0) < 0.025:
                 for word, py_j, freq in self._query_mixed_initials(q, limit=6):
                     add_cand(word, py_j, len(q), 48.0 + self._base_freq_score(freq))
-                for word, py_j, sc in self._combine_initials(q, limit=8):
-                    add_cand(word, py_j, len(q), 44.0 + sc * 0.2)
         elif 3 <= len(q) <= 14 and q.isalpha() and (time.perf_counter() - t0) < 0.025:
             for word, py_j, freq in self._query_mixed_initials(q, limit=6):
                 add_cand(word, py_j, len(q), 48.0 + self._base_freq_score(freq))
@@ -735,7 +757,7 @@ class PinyinEngine:
             for word, py_j, freq in single_rows:
                 add_cand(word, py_j, len(q), 30.0 + self._base_freq_score(freq))
 
-        # 8. First syllable / leading sub-phrase candidates for partial consumption (e.g. 'nizaigan' in 'nizaigansm')
+        # 8. First syllable / leading sub-phrase candidates for partial consumption (e.g. 'nizaigan' in 'nizaigansm', '可以'/'可' in 'kyl')
         if len(syllables) >= 1:
             prefix_len = sum(len(s) for s in syllables)
             if prefix_len < len(q) and len(syllables) >= 2:
@@ -763,6 +785,16 @@ class PinyinEngine:
                             score=85.0,
                         ),
                     )
+            elif len(syllables) >= 3 and prefix_len == len(q):
+                sub2_py = "".join(syllables[:2])
+                p_boosts2 = self.memory_store.get_pinyin_boosts(sub2_py) if self.memory_store else {}
+                scored_sub2 = []
+                for word, freq, _ in self._fetch_by_py_joined(sub2_py, limit=6):
+                    b = p_boosts2.get(word, 0)
+                    scored_sub2.append((20.0 + self._base_freq_score(freq) + self._user_boost_bonus(b), word))
+                scored_sub2.sort(key=lambda x: x[0], reverse=True)
+                for sc, word in scored_sub2:
+                    add_cand(word, sub2_py, len(sub2_py), sc)
 
             first_syl = syllables[0]
             if first_syl != q:
@@ -774,5 +806,33 @@ class PinyinEngine:
                 scored_first.sort(key=lambda x: x[0], reverse=True)
                 for sc, word in scored_first:
                     add_cand(word, first_syl, len(first_syl), sc)
+        elif len(q) >= 2 and q.isalpha():
+            sub_init_limit = 8 if max_results <= 40 else 20
+            for plen in range(min(len(q) - 1, 4), 1, -1):
+                sub_init = q[:plen]
+                sub_rows = self._fetch_by_initials(sub_init, limit=sub_init_limit)
+                scored_sub_init = []
+                for word, py_j, freq in sub_rows:
+                    b = self.memory_store.get_pinyin_boosts(py_j).get(word, 0) if self.memory_store else 0
+                    scored_sub_init.append(
+                        (22.0 + self._base_freq_score(freq) + self._user_boost_bonus(b), word, py_j)
+                    )
+                scored_sub_init.sort(key=lambda x: x[0], reverse=True)
+                for sc, word, py_j in scored_sub_init:
+                    add_cand(word, py_j, plen, sc)
+
+            first_init = q[0]
+            first_rows = self._fetch_top_chars_by_initial(
+                first_init, limit=max(16, min(80, max_results // 2))
+            )
+            scored_first_init = []
+            for word, py_j, freq in first_rows:
+                b = self.memory_store.get_pinyin_boosts(py_j).get(word, 0) if self.memory_store else 0
+                scored_first_init.append(
+                    (10.0 + self._base_freq_score(freq) + self._user_boost_bonus(b), word, py_j)
+                )
+            scored_first_init.sort(key=lambda x: x[0], reverse=True)
+            for sc, word, py_j in scored_first_init:
+                add_cand(word, py_j, 1, sc)
 
         return results[:max_results]
