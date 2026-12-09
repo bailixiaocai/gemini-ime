@@ -101,8 +101,46 @@ class TestGeminiInstaller(unittest.TestCase):
             self.assertEqual(dlg.tabs.count(), 4)
             dlg.tabs.setCurrentIndex(3)
             self.app.processEvents()
+            self.assertIsNotNone(dlg.btn_check_update)
+            self.assertIsNotNone(dlg.lbl_update_status)
+            self.assertIsNotNone(dlg.update_progress)
+            self.assertIsNotNone(dlg.btn_download_update)
             dlg.close()
             mem.close()
+
+    def test_updater_version_parsing_and_release_payload(self) -> None:
+        from installer.updater import is_newer_version, parse_release_payload, parse_version
+
+        self.assertEqual(parse_version("v4.2.0"), (4, 2, 0))
+        self.assertEqual(parse_version("4.10.1"), (4, 10, 1))
+        self.assertTrue(is_newer_version("v4.2.0", "4.1.2"))
+        self.assertTrue(is_newer_version("v4.10.0", "4.2.0"))
+        self.assertFalse(is_newer_version("v4.2.0", "4.2.0"))
+        self.assertFalse(is_newer_version("v4.1.9", "4.2.0"))
+
+        payload = {
+            "tag_name": "v4.2.0",
+            "name": "Gemini 智能输入法 v4.2.0",
+            "body": "新增在线检查更新",
+            "html_url": "https://github.com/bailixiaocai/gemini-ime/releases/tag/v4.2.0",
+            "assets": [
+                {
+                    "name": "notes.txt",
+                    "browser_download_url": "https://example.com/notes.txt",
+                    "size": 100,
+                },
+                {
+                    "name": "GeminiIME-v4.2.0-Setup.exe",
+                    "browser_download_url": "https://example.com/GeminiIME-v4.2.0-Setup.exe",
+                    "size": 79374475,
+                },
+            ],
+        }
+        rel = parse_release_payload(payload)
+        self.assertEqual(rel.tag_name, "v4.2.0")
+        self.assertEqual(rel.version, "4.2.0")
+        self.assertEqual(rel.asset_name, "GeminiIME-v4.2.0-Setup.exe")
+        self.assertEqual(rel.asset_size, 79374475)
 
     def test_tip_id_matches_tsf_and_input_dll_available(self) -> None:
         import ctypes

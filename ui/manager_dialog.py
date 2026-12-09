@@ -4,8 +4,8 @@ import datetime
 import os
 from typing import Callable, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -38,7 +39,13 @@ from config import (
 )
 from engine.memory_store import MemoryStore
 from installer.installer_core import launch_installer_executable, read_installed_info
-from version import APP_NAME, APP_VERSION
+from installer.updater import (
+    ReleaseInfo,
+    download_release_asset,
+    fetch_latest_release,
+    is_newer_version,
+)
+from version import APP_NAME, APP_VERSION, GITHUB_RELEASES_URL, GITHUB_REPO_URL
 from win32_bridge.tsf_bridge import is_tsf_registered, run_tsf_installer
 
 KIND_LABELS = {
@@ -85,6 +92,40 @@ QCheckBox { spacing: 8px; }
 """
 
 
+class UpdateCheckWorker(QThread):
+    checked = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def run(self) -> None:
+        try:
+            rel = fetch_latest_release()
+            self.checked.emit(rel)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class UpdateDownloadWorker(QThread):
+    progress = pyqtSignal(int, int)
+    downloaded = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, asset_url: str, filename: str) -> None:
+        super().__init__()
+        self.asset_url = asset_url
+        self.filename = filename
+
+    def run(self) -> None:
+        try:
+            path = download_release_asset(
+                self.asset_url,
+                self.filename,
+                progress_cb=lambda done, total: self.progress.emit(done, total),
+            )
+            self.downloaded.emit(path)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class ManagerDialog(QDialog):
     """Settings & predictive memory management window."""
 
@@ -101,6 +142,9 @@ class ManagerDialog(QDialog):
             self.setWindowIcon(QIcon(ico))
 
         self._sprite_previews: dict[str, QLabel] = {}
+        self._latest_release: Optional[ReleaseInfo] = None
+        self._check_worker: Optional[UpdateCheckWorker] = None
+        self._dl_worker: Optional[UpdateDownloadWorker] = None
         self._build_ui()
         self.apply_theme()
         self.refresh_memory_table()
@@ -459,8 +503,13 @@ class ManagerDialog(QDialog):
         installed = read_installed_info() or {}
         install_dir = installed.get("InstallDir") or BASE_DIR
 
+        ver_row = QHBoxLayout()
         self.lbl_version = QLabel(f"{APP_NAME} v{APP_VERSION}")
         self.lbl_version.setStyleSheet("font-weight: bold; color: #FDE047;")
+        btn_repo = QPushButton("打开 GitHub 仓库")
+        btn_repo.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_REPO_URL)))
+        ver_row.addWidget(self.lbl_version, 1)
+        ver_row.addWidget(btn_repo)
 
         install_row = QHBoxLayout()
         self.lbl_install_dir = QLabel(install_dir)
@@ -478,25 +527,49 @@ class ManagerDialog(QDialog):
         data_row.addWidget(self.lbl_data_dir, 1)
         data_row.addWidget(btn_open_data)
 
-        form.addRow("当前版本：", self.lbl_version)
+        form.addRow("当前版本：", ver_row)
         form.addRow("安装目录：", install_row)
         form.addRow("词库与设置目录：", data_row)
         layout.addWidget(info_group)
 
-        upd_group = QGroupBox("无损升级与更新预留")
+        upd_group = QGroupBox("在线检查更新与无损升级")
         upd_layout = QVBoxLayout(upd_group)
-        desc = QLabel(
-            "后续如果您有新的功能或界面修改需求，只需获取新版「Gemini输入法_Setup.exe」安装程序：\n"
-            "• 直接双击新版安装包，或在下方选择安装包即可自动识别原安装盘符并覆盖升级；\n"
-            "• 个人记忆词库、邮箱网址快捷词、按键习惯和皮肤配置均独立保存在本地数据目录，升级后 100% 自动保留。"
-        )
-        desc.setWordWrap(True)
-        upd_layout.addWidget(desc)
+
+        self.lbl_update_status = QLabel("点击下方按钮检测 GitHub Releases 最新版本（个人词库与皮肤配置自动保留）")
+        self.lbl_update_status.setWordWrap(True)
+        upd_layout.addWidget(self.lbl_update_status)
+
+        self.update_notes_view = QPlainTextEdit()
+        self.update_notes_view.setReadOnly(True)
+        self.update_notes_view.setFixedHeight(86)
+        self.update_notes_view.hide()
+        upd_layout.addWidget(self.update_notes_view)
+
+        self.update_progress = QProgressBar()
+        self.update_progress.setRange(0, 100)
+        self.update_progress.hide()
+        upd_layout.addWidget(self.update_progress)
 
         btn_row = QHBoxLayout()
-        btn_pick_upd = QPushButton("选择新版安装包升级...")
-        btn_pick_upd.setObjectName("primaryBtn")
+        self.btn_check_update = QPushButton("检查 GitHub 最新版本")
+        self.btn_check_update.setObjectName("primaryBtn")
+        self.btn_check_update.clicked.connect(self._on_check_update)
+
+        self.btn_download_update = QPushButton("一键下载并安装更新")
+        self.btn_download_update.setObjectName("primaryBtn")
+        self.btn_download_update.clicked.connect(self._on_download_update)
+        self.btn_download_update.hide()
+
+        self.btn_open_release = QPushButton("前往发布页下载")
+        self.btn_open_release.clicked.connect(self._on_open_release_page)
+        self.btn_open_release.hide()
+
+        btn_pick_upd = QPushButton("选择本地安装包升级...")
         btn_pick_upd.clicked.connect(self._on_pick_update_installer)
+
+        btn_row.addWidget(self.btn_check_update)
+        btn_row.addWidget(self.btn_download_update)
+        btn_row.addWidget(self.btn_open_release)
         btn_row.addStretch()
         btn_row.addWidget(btn_pick_upd)
         upd_layout.addLayout(btn_row)
@@ -504,6 +577,92 @@ class ManagerDialog(QDialog):
         layout.addWidget(upd_group)
         layout.addStretch()
         self.tabs.addTab(tab, "版本与更新")
+
+    def _on_check_update(self) -> None:
+        if self._check_worker is not None and self._check_worker.isRunning():
+            return
+        self.btn_check_update.setEnabled(False)
+        self.btn_download_update.hide()
+        self.btn_open_release.hide()
+        self.update_notes_view.hide()
+        self.lbl_update_status.setText("正在连接 GitHub Releases 检测最新版本...")
+
+        self._check_worker = UpdateCheckWorker()
+        self._check_worker.checked.connect(self._on_update_checked)
+        self._check_worker.failed.connect(self._on_update_check_failed)
+        self._check_worker.start()
+
+    def _on_update_checked(self, rel: ReleaseInfo) -> None:
+        self.btn_check_update.setEnabled(True)
+        self._latest_release = rel
+        if is_newer_version(rel.version, APP_VERSION):
+            size_mb = f" ({rel.asset_size / (1024 * 1024):.1f} MB)" if rel.asset_size > 0 else ""
+            self.lbl_update_status.setText(
+                f"✨ 发现新版本 {rel.tag_name}（当前 v{APP_VERSION}）{size_mb}，点击「一键下载并安装更新」即可无损覆盖升级。"
+            )
+            if rel.notes:
+                self.update_notes_view.setPlainText(rel.notes)
+                self.update_notes_view.show()
+            if rel.asset_url:
+                self.btn_download_update.show()
+            if rel.html_url:
+                self.btn_open_release.show()
+        else:
+            self.lbl_update_status.setText(f"✅ 当前 v{APP_VERSION} 已是最新版本（线上最新：{rel.tag_name or APP_VERSION}）。")
+
+    def _on_update_check_failed(self, err: str) -> None:
+        self.btn_check_update.setEnabled(True)
+        self.lbl_update_status.setText(f"⚠️ {err}")
+        self.btn_open_release.show()
+
+    def _on_open_release_page(self) -> None:
+        url = (self._latest_release.html_url if self._latest_release and self._latest_release.html_url else GITHUB_RELEASES_URL)
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _on_download_update(self) -> None:
+        rel = self._latest_release
+        if not rel or not rel.asset_url:
+            self._on_open_release_page()
+            return
+        if self._dl_worker is not None and self._dl_worker.isRunning():
+            return
+
+        self.btn_check_update.setEnabled(False)
+        self.btn_download_update.setEnabled(False)
+        self.update_progress.setValue(0)
+        self.update_progress.show()
+        self.lbl_update_status.setText(f"正在从 GitHub 下载 {rel.asset_name or 'Setup.exe'}...")
+
+        self._dl_worker = UpdateDownloadWorker(rel.asset_url, rel.asset_name or f"GeminiIME-{rel.tag_name}-Setup.exe")
+        self._dl_worker.progress.connect(self._on_download_progress)
+        self._dl_worker.downloaded.connect(self._on_download_done)
+        self._dl_worker.failed.connect(self._on_download_failed)
+        self._dl_worker.start()
+
+    def _on_download_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            pct = max(0, min(100, int(done * 100 / total)))
+            self.update_progress.setValue(pct)
+            self.lbl_update_status.setText(
+                f"正在下载更新安装包：{done / (1024 * 1024):.1f} / {total / (1024 * 1024):.1f} MB ({pct}%)"
+            )
+        else:
+            self.lbl_update_status.setText(f"正在下载更新安装包：{done / (1024 * 1024):.1f} MB...")
+
+    def _on_download_done(self, path: str) -> None:
+        self.btn_check_update.setEnabled(True)
+        self.btn_download_update.setEnabled(True)
+        self.update_progress.setValue(100)
+        self.lbl_update_status.setText(f"✅ 下载完成：{path}，正在启动安装向导执行无损升级...")
+        if not launch_installer_executable(path):
+            QMessageBox.warning(self, "未能自动启动安装程序", f"安装包已下载到：\n{path}\n\n请手动双击运行即可完成升级。")
+
+    def _on_download_failed(self, err: str) -> None:
+        self.btn_check_update.setEnabled(True)
+        self.btn_download_update.setEnabled(True)
+        self.update_progress.hide()
+        self.lbl_update_status.setText(f"⚠️ {err}")
+        self.btn_open_release.show()
 
     def _open_local_dir(self, folder: str) -> None:
         if folder and os.path.exists(folder):
