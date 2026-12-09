@@ -1,0 +1,338 @@
+"""Unit tests for offline PinyinEngine, MemoryStore privacy & predictive recall, and Composer."""
+
+import os
+import tempfile
+import unittest
+
+from config import resolve_resource_path
+from engine.composer import Composer
+from engine.memory_store import MemoryStore, should_auto_learn
+from engine.pinyin_engine import PinyinEngine
+
+
+class TestGeminiIMEEngine(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.user_db = os.path.join(self.tmp_dir.name, "user_data.db")
+        self.pinyin_db = resolve_resource_path(os.path.join("data", "pinyin.db"))
+        self.memory = MemoryStore(self.user_db)
+        self.pinyin = PinyinEngine(self.pinyin_db, memory_store=self.memory)
+        self.composer = Composer(self.pinyin, self.memory)
+
+    def tearDown(self) -> None:
+        self.pinyin.close()
+        self.memory.close()
+        self.tmp_dir.cleanup()
+
+    def test_pinyin_full_initials_sentence_and_heteronym(self) -> None:
+        # Full pinyin
+        res = self.pinyin.query("nihao")
+        words = [c.word for c in res]
+        self.assertIn("你好", words[:3])
+
+        # Initials (简拼)
+        res_nh = self.pinyin.query("nh")
+        self.assertIn("你好", [c.word for c in res_nh[:10]])
+
+        # Long sentence Viterbi decoding
+        res_sent = self.pinyin.query("jintiantianqizhenhao")
+        self.assertTrue(res_sent)
+        self.assertEqual(res_sent[0].word, "今天天气真好")
+
+        # Heteronym support: 行 (hang / xing)
+        self.assertIn("行", [c.word for c in self.pinyin.query("xing")])
+        self.assertIn("行", [c.word for c in self.pinyin.query("hang")])
+
+    def test_pinyin_personal_frequency_learning(self) -> None:
+        # Smooth Sogou-style frequency promotion:
+        # 1) Phrase: 'dasheng' initially has 大声 before 大圣
+        res0 = [c.word for c in self.pinyin.query("dasheng")]
+        self.assertLess(res0.index("大声"), res0.index("大圣"))
+        # 1st pick nudges without instant overtake
+        self.memory.boost_pinyin_word("大圣", "dasheng")
+        res1 = [c.word for c in self.pinyin.query("dasheng")]
+        self.assertEqual(res1[0], "大声")
+        # 2nd pick promotes 大圣 to #1
+        self.memory.boost_pinyin_word("大圣", "dasheng")
+        res2 = [c.word for c in self.pinyin.query("dasheng")]
+        self.assertEqual(res2[0], "大圣")
+
+        # 2) Single character: '乐' vs ultra-high-frequency '了' -> 3 picks promote 乐 to #1
+        self.assertEqual(self.pinyin.query("le")[0].word, "了")
+        for _ in range(3):
+            self.memory.boost_pinyin_word("乐", "le")
+        self.assertEqual(self.pinyin.query("le")[0].word, "乐")
+
+    def test_predictive_email_recall_cn_and_en_and_forget(self) -> None:
+        # Simulate user previously typing dasheng@gmail.com in English mode
+        self.composer.toggle_mode()  # -> English mode
+        self.assertFalse(self.composer.is_chinese)
+        for ch in "dasheng@gmail.com":
+            act = self.composer.handle_key(ch, ch)
+            self.assertFalse(act.consumed)
+        self.composer.handle_key("Space", " ")  # Boundary flushes & learns
+
+        # 1) Chinese mode: typing 'das' should show dasheng@gmail.com in slot 1 or 2
+        self.composer.toggle_mode()  # -> Chinese mode
+        self.assertTrue(self.composer.is_chinese)
+        for ch in "das":
+            act = self.composer.handle_key(ch, ch)
+            self.assertTrue(act.consumed)
+
+        page = self.composer.current_page_candidates()
+        texts = [c.text for c in page]
+        self.assertIn("dasheng@gmail.com", texts[:2])
+        mem_cand = next(c for c in page if c.text == "dasheng@gmail.com")
+        self.assertTrue(mem_cand.is_memory)
+        self.assertEqual(self.composer.current_sprite_state(), "excited")
+
+        # Clear Chinese composition
+        self.composer.handle_key("Esc", "")
+
+        # 2) English mode: typing 'das' pops up dasheng@gmail.com and Tab commits suffix 'heng@gmail.com'
+        self.composer.toggle_mode()  # -> English mode
+        for ch in "das":
+            self.composer.handle_key(ch, ch)
+        self.assertTrue(self.composer.en_popup_visible)
+        self.assertEqual(self.composer.current_page_candidates()[0].text, "dasheng@gmail.com")
+        tab_act = self.composer.handle_key("Tab", "")
+        self.assertTrue(tab_act.consumed)
+        self.assertEqual(tab_act.backspaces, 0)
+        self.assertEqual(tab_act.commit_text, "heng@gmail.com")
+
+        # 3) Forget removes it from both modes
+        for ch in "das":
+            self.composer.handle_key(ch, ch)
+        self.assertTrue(self.composer.en_popup_visible)
+        forget_act = self.composer.handle_key("1", "", ctrl=True, shift=True)
+        self.assertTrue(forget_act.consumed)
+        self.assertFalse(self.composer.en_popup_visible)
+
+        self.composer.toggle_mode()  # -> Chinese mode
+        for ch in "das":
+            self.composer.handle_key(ch, ch)
+        self.assertNotIn("dasheng@gmail.com", [c.text for c in self.composer.candidates])
+
+    def test_privacy_filters_and_password_field(self) -> None:
+        # High-entropy passwords and pure digits rejected
+        self.assertFalse(should_auto_learn("Xk9#mP2$vL8!", heuristic_enabled=True))
+        self.assertFalse(should_auto_learn("123456", heuristic_enabled=True))
+        self.assertFalse(should_auto_learn("abc", heuristic_enabled=True))
+
+        # Emails & URLs allowed
+        self.assertTrue(should_auto_learn("dasheng@gmail.com", heuristic_enabled=True))
+        self.assertTrue(should_auto_learn("https://gemini.google.com", heuristic_enabled=True))
+
+        # Password field disables composer interception and learning
+        self.composer.set_context_flags(is_password=True, is_ignored=False)
+        act = self.composer.handle_key("a", "a")
+        self.assertFalse(act.consumed)
+        self.assertEqual(self.composer.composition, "")
+
+    def test_chinese_punctuation_and_paired_quotes(self) -> None:
+        self.assertTrue(self.composer.is_chinese)
+        self.assertTrue(self.composer.cn_punct)
+
+        self.assertEqual(self.composer.handle_key(",", ",").commit_text, "，")
+        self.assertEqual(self.composer.handle_key(".", ".").commit_text, "。")
+        self.assertEqual(self.composer.handle_key("?", "?").commit_text, "？")
+        self.assertEqual(self.composer.handle_key('"', '"').commit_text, "“")
+        self.assertEqual(self.composer.handle_key('"', '"').commit_text, "”")
+
+        # Toggle punctuation off -> passthrough ASCII
+        self.composer.toggle_punctuation()
+        act = self.composer.handle_key(",", ",")
+        self.assertFalse(act.consumed)
+
+    def test_colloquial_initials_mixed_dynamic_and_typo_correction(self) -> None:
+        # Colloquial initials: mfy -> 没反应, bzd -> 不知道
+        self.assertIn("没反应", [c.word for c in self.pinyin.query("mfy")[:5]])
+        self.assertIn("不知道", [c.word for c in self.pinyin.query("bzd")[:5]])
+
+        # Mixed full+initials: meify -> 没反应
+        self.assertIn("没反应", [c.word for c in self.pinyin.query("meify")[:5]])
+
+        # Dynamic initials combination for phrase not explicitly hardcoded
+        dyn = self.pinyin.query("mhg")
+        self.assertTrue(len(dyn) > 0)
+
+        # Typo correction: QWERTY neighbor nijao -> 你好, transposition nhiao -> 你好
+        self.assertIn("你好", [c.word for c in self.pinyin.query("nijao")[:5]])
+        self.assertIn("你好", [c.word for c in self.pinyin.query("nhiao")[:5]])
+
+        # Fuzzy pinyin off vs on: si -> 是 when fuzzy enabled
+        self.pinyin.fuzzy_pinyin_enabled = False
+        off_words = [c.word for c in self.pinyin.query("si")[:5]]
+        self.assertNotIn("是", off_words)
+        self.pinyin.fuzzy_pinyin_enabled = True
+        on_words = [c.word for c in self.pinyin.query("si")[:10]]
+        self.assertIn("是", on_words)
+
+    def test_numpad_behavior_fullwidth_and_user_phrase_recall(self) -> None:
+        # 1) Figure 1 Sogou-style in-box numpad: dasheng + Numpad 123456 stays inside box!
+        for ch in "dasheng":
+            self.composer.handle_key(ch, ch)
+        for digit in "123456":
+            act = self.composer.handle_key("Numpad", digit)
+            self.assertTrue(act.consumed)
+            self.assertEqual(act.commit_text, "")
+        self.assertEqual(self.composer.composition, "dasheng123456")
+        self.assertEqual(self.composer.current_page_candidates()[0].text, "dasheng123456")
+
+        # Backspace edits inside box, then Numpad 6 restores, then 1 commits & learns
+        self.composer.handle_key("Backspace", "")
+        self.assertEqual(self.composer.composition, "dasheng12345")
+        self.composer.handle_key("Numpad", "6")
+        commit_act = self.composer.handle_key("1", "1")
+        self.assertEqual(commit_act.commit_text, "dasheng123456")
+        self.assertFalse(self.composer.has_composition)
+
+        # Memory recall works inside alphanumeric box too
+        recalled = [m.text for m in self.memory.query_memory("das", mode="cn")]
+        self.assertIn("dasheng123456", recalled)
+
+        # Full-width mode converts space & digits when idle
+        self.assertTrue(self.composer.toggle_full_width())
+        fw_num = self.composer.handle_key("Numpad", "5")
+        self.assertTrue(fw_num.consumed)
+        self.assertEqual(fw_num.commit_text, "５")
+        self.composer.toggle_full_width()
+
+        # User custom phrase recall via initials
+        self.memory.boost_user_phrase("星光猫耳")
+        self.assertIn("星光猫耳", [c.word for c in self.pinyin.query("xgme")[:3]])
+
+    def test_mixed_sentence_and_segmented_locking(self) -> None:
+        # 1) Direct mixed full+initials decode: nizaigansm -> 你在干什么
+        cands = [c.word for c in self.pinyin.query("nizaigansm")[:5]]
+        self.assertIn("你在干什么", cands)
+
+        # 2) Segmented locking inside box: type nizaigansm -> pick '你在干' -> locks '你在干 sm|'
+        for ch in "nizaigansm":
+            self.composer.handle_key(ch, ch)
+        page = self.composer.current_page_candidates()
+        idx_part = next(i for i, c in enumerate(page) if c.text == "你在干")
+        lock_act = self.composer.select_candidate(idx_part)
+        self.assertTrue(lock_act.consumed)
+        self.assertEqual(lock_act.commit_text, "")
+        self.assertEqual(self.composer.locked_text, "你在干")
+        self.assertEqual(self.composer.composition, "sm")
+        self.assertEqual(self.composer.display_composition, "你在干 sm")
+
+        # Backspace unlocks last segment if tail becomes empty
+        self.composer.handle_key("Backspace", "")
+        self.composer.handle_key("Backspace", "")
+        self.assertEqual(self.composer.composition, "")
+        self.composer.handle_key("Backspace", "")
+        self.assertEqual(self.composer.locked_text, "")
+        self.assertEqual(self.composer.composition, "nizaigan")
+
+        # Now finish locking '你在干' + 'sm' -> pick '什么' -> commits '你在干什么' once!
+        self.composer.handle_key("s", "s")
+        self.composer.handle_key("m", "m")
+        page2 = self.composer.current_page_candidates()
+        idx_part2 = next(i for i, c in enumerate(page2) if c.text == "你在干")
+        self.composer.select_candidate(idx_part2)
+        page_tail = self.composer.current_page_candidates()
+        idx_sm = next(i for i, c in enumerate(page_tail) if c.text == "什么")
+        final_act = self.composer.select_candidate(idx_sm)
+        self.assertEqual(final_act.commit_text, "你在干什么")
+        self.assertFalse(self.composer.has_composition)
+
+        # Next time typing nizaigansm promotes 你在干什么
+        self.assertEqual(self.pinyin.query("nizaigansm")[0].word, "你在干什么")
+
+    def test_tsf_dll_loadable_and_exports(self) -> None:
+        import ctypes
+
+        dll_path = resolve_resource_path(os.path.join("assets", "tsf", "GeminiTSF.dll"))
+        self.assertTrue(os.path.exists(dll_path), f"Missing TSF DLL at {dll_path}")
+        dll = ctypes.WinDLL(dll_path)
+        for sym in (
+            "DllCanUnloadNow",
+            "DllGetClassObject",
+            "DllRegisterServer",
+            "DllUnregisterServer",
+            "IsGeminiProfileActive",
+        ):
+            self.assertTrue(hasattr(dll, sym), f"Missing export {sym}")
+        self.assertIn(dll.IsGeminiProfileActive(), (0, 1))
+
+    def test_shifted_symbols_and_cn_punctuation_idle_and_composing(self) -> None:
+        from win32_bridge.keyboard_hook import VK_OEM_MINUS, VK_OEM_PLUS, _decode_vk
+
+        # 1) _decode_vk must emit symbol key_name for shifted digits so they never collide with 1..9 selection
+        for vk, sym in (
+            (0x31, "!"),
+            (0x32, "@"),
+            (0x33, "#"),
+            (0x34, "$"),
+            (0x35, "%"),
+            (0x36, "^"),
+            (0x37, "&"),
+            (0x38, "*"),
+            (0x39, "("),
+            (0x30, ")"),
+        ):
+            self.assertEqual(_decode_vk(vk, shift=True, capslock=False), (sym, sym))
+        self.assertEqual(_decode_vk(VK_OEM_MINUS, shift=True, capslock=False), ("_", "_"))
+        self.assertEqual(_decode_vk(VK_OEM_PLUS, shift=True, capslock=False), ("+", "+"))
+        self.assertEqual(_decode_vk(0x31, shift=False, capslock=False), ("1", "1"))
+
+        # 2) Idle Chinese mode with CN punctuation: ! $ ^ ( ) _ ` map to Chinese forms, @ # % & * + pass through
+        idle_mapped = {"!": "！", "$": "￥", "^": "……", "(": "（", ")": "）", "_": "——", "`": "·"}
+        for ch, expected in idle_mapped.items():
+            act = self.composer.handle_key(ch, ch, shift=True)
+            self.assertTrue(act.consumed)
+            self.assertEqual(act.commit_text, expected)
+        for ch in ("@", "#", "%", "&", "*", "+"):
+            act = self.composer.handle_key(ch, ch, shift=True)
+            self.assertFalse(act.consumed)
+
+        # 3) Composing dasheng12|: '@' stays in-box for email; other symbols commit dasheng12 + symbol!
+        def _type_dasheng12() -> None:
+            self.composer.clear_all_buffers()
+            for ch in "dasheng":
+                self.composer.handle_key(ch, ch)
+            self.composer.handle_key("Numpad", "1")
+            self.composer.handle_key("Numpad", "2")
+            self.assertEqual(self.composer.composition, "dasheng12")
+
+        _type_dasheng12()
+        at_act = self.composer.handle_key("@", "@", shift=True)
+        self.assertTrue(at_act.consumed)
+        self.assertEqual(at_act.commit_text, "")
+        self.assertEqual(self.composer.composition, "dasheng12@")
+
+        expected_composing = {
+            "#": "dasheng12#",
+            "$": "dasheng12￥",
+            "%": "dasheng12%",
+            "^": "dasheng12……",
+            "&": "dasheng12&",
+            "*": "dasheng12*",
+            "(": "dasheng12（",
+            ")": "dasheng12）",
+            "_": "dasheng12——",
+            "+": "dasheng12+",
+            "!": "dasheng12！",
+        }
+        for sym, expected_out in expected_composing.items():
+            _type_dasheng12()
+            act = self.composer.handle_key(sym, sym, shift=True)
+            self.assertTrue(act.consumed, f"{sym} should be consumed while composing")
+            self.assertEqual(act.commit_text, expected_out)
+            self.assertFalse(self.composer.has_composition)
+
+        # 4) Composing pure pinyin nihao|: Shift+( commits 你好（, Shift+! commits 你好！, Shift+^ commits 你好……
+        for sym, tail in ( ("(", "（"), ("!", "！"), ("^", "……"), ("$", "￥") ):
+            self.composer.clear_all_buffers()
+            for ch in "nihao":
+                self.composer.handle_key(ch, ch)
+            act = self.composer.handle_key(sym, sym, shift=True)
+            self.assertTrue(act.consumed)
+            self.assertEqual(act.commit_text, "你好" + tail)
+
+
+if __name__ == "__main__":
+    unittest.main()

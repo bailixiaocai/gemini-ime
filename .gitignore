@@ -1,0 +1,26 @@
+# Python & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Build & packaging outputs
+build/
+dist/
+*.spec
+*.lnk
+*.old.*
+Gemini输入法_Setup*.exe
+
+# Local runtime & personal user data (never commit personal phrases/configs)
+data/user_data.db
+data/user_data.db-*
+data/config.json
+data/error.log
+*.log
+
+# Virtual environments & IDEs
+.venv/
+venv/
+.vscode/
+.idea/
