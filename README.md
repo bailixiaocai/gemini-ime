@@ -90,6 +90,9 @@ powershell -ExecutionPolicy Bypass -File build_exe.ps1
 
 # 一键构建绿色版 + 单文件图形安装包 Gemini输入法_Setup.exe
 powershell -ExecutionPolicy Bypass -File build_installer.ps1
+
+# 一键运行测试、打包并推送新版本与 Release 到 GitHub（也可直接双击 一键发布到GitHub.bat）
+powershell -ExecutionPolicy Bypass -File 一键发布到GitHub.ps1 -Version "4.2.1" -Notes "更新说明"
 ```
 
 ---
