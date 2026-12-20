@@ -90,11 +90,45 @@ class TestGeminiUISmoke(unittest.TestCase):
             self.assertEqual(bar.width(), 138)
             self.assertEqual(bar.height(), 78)
             bar.update_status(
-                enabled=True, is_chinese=True, cn_punct=True, theme="dark", full_width=False
+                enabled=True, is_chinese=True, cn_punct=True, theme="dark", full_width=False, capslock=False
             )
             bar.repaint()
             bar.update_status(
-                enabled=False, is_chinese=False, cn_punct=False, theme="gemini_dark", full_width=True
+                enabled=True, is_chinese=True, cn_punct=True, theme="gemini_dark", full_width=False, capslock=True
+            )
+            bar.repaint()
+
+            # Clicking mode cell while CapsLock ON emits toggle_capslock_clicked, not toggle_mode_clicked
+            caps_clicks: list[bool] = []
+            mode_clicks: list[bool] = []
+            bar.toggle_capslock_clicked.connect(lambda: caps_clicks.append(True))
+            bar.toggle_mode_clicked.connect(lambda: mode_clicks.append(True))
+            mode_pt = bar._btn_rects["mode"].center()
+            bar.mousePressEvent(
+                QMouseEvent(
+                    QEvent.Type.MouseButtonPress,
+                    mode_pt,
+                    mode_pt,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+            )
+            bar.mouseReleaseEvent(
+                QMouseEvent(
+                    QEvent.Type.MouseButtonRelease,
+                    mode_pt,
+                    mode_pt,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+            )
+            self.assertEqual(len(caps_clicks), 1)
+            self.assertEqual(len(mode_clicks), 0)
+
+            bar.update_status(
+                enabled=False, is_chinese=False, cn_punct=False, theme="gemini_dark", full_width=True, capslock=False
             )
             bar.repaint()
             bar.close()

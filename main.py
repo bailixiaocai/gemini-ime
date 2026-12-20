@@ -24,12 +24,15 @@ from ui.candidate_window import CandidateWindow
 from ui.manager_dialog import ManagerDialog
 from ui.status_bar import MiniStatusBar
 from ui.tray import TrayManager
+from ui.win32_window import physical_rect_to_logical
 from win32_bridge.context_watcher import ContextState, ContextWatcher
 from win32_bridge.keyboard_hook import (
     HookSnapshot,
     KeyboardMouseHook,
+    is_capslock_on,
     send_backspaces,
     send_unicode_text,
+    toggle_capslock,
 )
 from win32_bridge.tsf_bridge import (
     TSFBridge,
@@ -79,10 +82,10 @@ class GeminiIMEApp:
             memory_store=self.memory_store,
             page_size=int(self.config.get("page_size", 5)),
             cn_punct_default=bool(self.config.get("cn_punct_default", True)),
-            english_popup_enabled=bool(self.config.get("english_popup_enabled", True)),
+            english_popup_enabled=bool(self.config.get("english_popup_enabled", False)),
             auto_learn_enabled=bool(self.config.get("auto_learn_enabled", True)),
             password_heuristic_enabled=bool(self.config.get("password_heuristic_enabled", True)),
-            numpad_mode=str(self.config.get("numpad_mode", "sogou_commit")),
+            numpad_mode=str(self.config.get("numpad_mode", "raw_append")),
         )
 
         self.candidate_win = CandidateWindow()
@@ -135,6 +138,7 @@ class GeminiIMEApp:
         self.composer.on_expanded_nav = self.candidate_win.navigate_expanded
 
         self.status_bar.toggle_mode_clicked.connect(self._on_toggle_mode)
+        self.status_bar.toggle_capslock_clicked.connect(self._on_toggle_capslock)
         self.status_bar.toggle_punct_clicked.connect(self._on_toggle_punct)
         self.status_bar.toggle_full_width_clicked.connect(self._on_toggle_full_width)
         self.status_bar.toggle_theme_clicked.connect(self._on_toggle_theme)
@@ -159,7 +163,7 @@ class GeminiIMEApp:
         if cn_def != self._last_cn_punct_default:
             self._last_cn_punct_default = cn_def
             self.composer.cn_punct = cn_def
-        self.composer.english_popup_enabled = bool(self.config.get("english_popup_enabled", True))
+        self.composer.english_popup_enabled = bool(self.config.get("english_popup_enabled", False))
         self.composer.auto_learn_enabled = bool(self.config.get("auto_learn_enabled", True))
         self.composer.password_heuristic_enabled = bool(
             self.config.get("password_heuristic_enabled", True)
@@ -190,6 +194,7 @@ class GeminiIMEApp:
     def start(self) -> None:
         if not self.smoke_test:
             write_exe_path_registry()
+            self.composer.set_capslock(is_capslock_on())
             if bool(self.config.get("tsf_sync_enabled", True)) and is_tsf_registered():
                 self.composer.set_tsf_active(query_initial_tsf_active())
                 if self.config.get("show_status_bar", True) and self.composer.tsf_active:
@@ -228,12 +233,14 @@ class GeminiIMEApp:
             HookSnapshot(
                 enabled=(self.composer.enabled and self.composer.tsf_active),
                 is_chinese=self.composer.is_chinese,
+                capslock=self.composer.capslock,
                 cn_punct=self.composer.cn_punct,
                 full_width=self.composer.full_width,
                 has_composition=self.composer.has_composition,
                 en_popup_visible=self.composer.en_popup_visible,
                 is_password_field=self.composer.is_password_field,
                 is_ignored_app=self.composer.is_ignored_app,
+                is_elevated_app=self.composer.is_elevated_app,
             )
         )
 
@@ -249,6 +256,7 @@ class GeminiIMEApp:
             theme=theme,
             full_width=self.composer.full_width,
             layout_mode=layout,
+            capslock=self.composer.capslock,
         )
         self.tray.sync_labels(
             enabled=(self.composer.enabled and self.composer.tsf_active),
@@ -260,7 +268,10 @@ class GeminiIMEApp:
 
         if self.composer.popup_visible:
             query_txt = self.composer.display_composition if self.composer.is_chinese else self.composer.en_buffer
-            caret = self.watcher.get_snapshot().caret_rect
+            ctx = self.watcher.get_snapshot()
+            caret = ctx.caret_rect
+            if caret is not None and ctx.caret_is_physical:
+                caret = physical_rect_to_logical(caret)
             top_cands = (
                 self.composer.candidates[: self.composer.page_size]
                 if self.composer.expanded
@@ -305,6 +316,11 @@ class GeminiIMEApp:
             elif kind == "toggle_mode":
                 act = self.composer.toggle_mode()
                 self._execute_action(act)
+            elif kind == "capslock_changed":
+                act = self.composer.set_capslock(bool(payload))
+                self._execute_action(act)
+            elif kind == "capslock_sync":
+                QTimer.singleShot(25, self._sync_capslock_from_os)
             elif kind == "toggle_punct":
                 self.composer.toggle_punctuation()
             elif kind == "flush_en":
@@ -324,8 +340,21 @@ class GeminiIMEApp:
                 if self.composer.popup_visible:
                     self.watcher.request_refresh()
 
+    def _sync_capslock_from_os(self) -> None:
+        if self.smoke_test:
+            return
+        act = self.composer.set_capslock(is_capslock_on())
+        if act.commit_text or act.backspaces:
+            self._execute_action(act)
+
     def _on_context_updated(self, st: ContextState) -> None:
-        self.composer.set_context_flags(st.is_password, st.is_ignored)
+        self.composer.set_context_flags(st.is_password, st.is_ignored, st.is_elevated)
+        if not self.smoke_test:
+            os_caps = is_capslock_on()
+            if os_caps != self.composer.capslock:
+                act = self.composer.set_capslock(os_caps)
+                if act.commit_text or act.backspaces:
+                    self._execute_action(act)
         self._sync_hook_snapshot()
 
     def _on_window_switched(self) -> None:
@@ -392,6 +421,12 @@ class GeminiIMEApp:
     def _on_toggle_mode(self) -> None:
         act = self.composer.toggle_mode()
         self._execute_action(act)
+
+    def _on_toggle_capslock(self) -> None:
+        toggle_capslock()
+        act = self.composer.set_capslock(not self.composer.capslock)
+        self._execute_action(act)
+        QTimer.singleShot(40, self._sync_capslock_from_os)
 
     def _on_toggle_punct(self) -> None:
         self.composer.toggle_punctuation()

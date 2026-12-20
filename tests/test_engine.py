@@ -89,8 +89,18 @@ class TestGeminiIMEEngine(unittest.TestCase):
         # Clear Chinese composition
         self.composer.handle_key("Esc", "")
 
-        # 2) English mode: typing 'das' pops up dasheng@gmail.com and Tab commits suffix 'heng@gmail.com'
+        # 2) English mode (default english_popup_enabled=False): NO popup, Tab/Esc pass through, still learns silently
+        self.assertFalse(self.composer.english_popup_enabled)
         self.composer.toggle_mode()  # -> English mode
+        for ch in "das":
+            self.composer.handle_key(ch, ch)
+        self.assertFalse(self.composer.en_popup_visible)
+        self.assertFalse(self.composer.popup_visible)
+        self.assertFalse(self.composer.handle_key("Tab", "").consumed)
+        self.composer.flush_en_buffer()
+
+        # 3) English mode (opt-in english_popup_enabled=True): pops up & Tab commits suffix 'heng@gmail.com'
+        self.composer.english_popup_enabled = True
         for ch in "das":
             self.composer.handle_key(ch, ch)
         self.assertTrue(self.composer.en_popup_visible)
@@ -100,7 +110,7 @@ class TestGeminiIMEEngine(unittest.TestCase):
         self.assertEqual(tab_act.backspaces, 0)
         self.assertEqual(tab_act.commit_text, "heng@gmail.com")
 
-        # 3) Forget removes it from both modes
+        # 4) Forget removes it from both modes
         for ch in "das":
             self.composer.handle_key(ch, ch)
         self.assertTrue(self.composer.en_popup_visible)
@@ -428,6 +438,68 @@ class TestGeminiIMEEngine(unittest.TestCase):
         self.assertEqual(fin2.commit_text, "可以了")
         self.assertFalse(self.composer.has_composition)
         self.assertEqual(self.pinyin.query("kyl")[0].word, "可以了")
+
+    def test_capslock_uppercase_cn_enter_vs_space_elevated_and_config_migration(self) -> None:
+        from config import ConfigManager
+        from win32_bridge.context_watcher import is_win32_edit_class
+
+        # 1) Chinese mode typing English: Enter commits exact English (preserving case), Space commits Chinese
+        for ch in "nihao":
+            self.composer.handle_key(ch, ch)
+        sp_act = self.composer.handle_key("Space", " ")
+        self.assertTrue(sp_act.consumed)
+        self.assertEqual(sp_act.commit_text, "你好")
+
+        for ch in "helloWorld":
+            self.composer.handle_key(ch.lower(), ch, shift=ch.isupper())
+        en_act = self.composer.handle_key("Enter", "")
+        self.assertTrue(en_act.consumed)
+        self.assertEqual(en_act.commit_text, "helloWorld")
+
+        # 2) CapsLock ON commits pending composition, hides popup, and passes letters & punctuation through
+        for ch in "abc":
+            self.composer.handle_key(ch, ch)
+        self.assertTrue(self.composer.popup_visible)
+        caps_on = self.composer.set_capslock(True)
+        self.assertEqual(caps_on.commit_text, "abc")
+        self.assertFalse(self.composer.popup_visible)
+        self.assertFalse(self.composer.handle_key("a", "A").consumed)
+        self.assertFalse(self.composer.handle_key(",", ",").consumed)
+        self.assertFalse(self.composer.handle_key("_", "_").consumed)
+
+        # CapsLock OFF restores Chinese mode cleanly
+        self.composer.set_capslock(False)
+        act_cn = self.composer.handle_key("n", "n")
+        self.assertTrue(act_cn.consumed)
+        self.assertTrue(self.composer.popup_visible)
+        self.composer.handle_key("Esc", "")
+
+        # 3) Elevated foreground window passes through without swallowing keys
+        self.composer.set_context_flags(is_password=False, is_ignored=False, is_elevated=True)
+        self.assertFalse(self.composer.handle_key("n", "n").consumed)
+        self.assertFalse(self.composer.popup_visible)
+        self.composer.set_context_flags(is_password=False, is_ignored=False, is_elevated=False)
+
+        # 4) Win32 Edit class guard prevents ES_PASSWORD misfire on dialogs/combos
+        self.assertTrue(is_win32_edit_class("Edit"))
+        self.assertTrue(is_win32_edit_class("RichEdit20W"))
+        self.assertTrue(is_win32_edit_class("RichEditD2DPT"))
+        self.assertFalse(is_win32_edit_class("#32770"))
+        self.assertFalse(is_win32_edit_class("ComboBox"))
+        self.assertFalse(is_win32_edit_class("Chrome_WidgetWin_1"))
+
+        # 5) Config v2 migration disables legacy english_popup_enabled once, while respecting future opt-in
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write('{"english_popup_enabled": true}')
+            cfg1 = ConfigManager(cfg_path)
+            self.assertFalse(cfg1.get("english_popup_enabled"))
+            self.assertEqual(cfg1.get("config_schema_version"), 2)
+
+            cfg1.set("english_popup_enabled", True)
+            cfg2 = ConfigManager(cfg_path)
+            self.assertTrue(cfg2.get("english_popup_enabled"))
 
 
 if __name__ == "__main__":

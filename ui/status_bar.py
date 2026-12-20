@@ -25,6 +25,7 @@ class MiniStatusBar(QWidget):
     """Non-activating draggable Sogou-skin status card (138x78)."""
 
     toggle_mode_clicked = pyqtSignal()
+    toggle_capslock_clicked = pyqtSignal()
     toggle_punct_clicked = pyqtSignal()
     toggle_full_width_clicked = pyqtSignal()
     toggle_theme_clicked = pyqtSignal()
@@ -52,6 +53,7 @@ class MiniStatusBar(QWidget):
         self.layout_mode: str = "horizontal"
         self.enabled: bool = True
         self.is_chinese: bool = True
+        self.capslock: bool = False
         self.cn_punct: bool = True
         self.full_width: bool = False
         self.custom_sprites: dict[str, str] = {}
@@ -73,6 +75,7 @@ class MiniStatusBar(QWidget):
             "punct": QRectF(37.0, 39.0, 26.5, 26.5),
         }
         self._font_cn = QFont("Microsoft YaHei UI", 11, QFont.Weight.DemiBold)
+        self._font_caps = QFont("Segoe UI", 12, QFont.Weight.Bold)
         self._font_paused = QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold)
 
         self.resize(138, 78)
@@ -144,9 +147,11 @@ class MiniStatusBar(QWidget):
         theme: str,
         full_width: bool = False,
         layout_mode: str = "horizontal",
+        capslock: bool = False,
     ) -> None:
         self.enabled = enabled
         self.is_chinese = is_chinese
+        self.capslock = bool(capslock)
         self.cn_punct = cn_punct
         self.theme = normalize_theme(theme)
         self.full_width = full_width
@@ -329,11 +334,23 @@ class MiniStatusBar(QWidget):
         p.setPen(active_purple if (self.full_width and self.enabled) else blue_icon)
         p.drawText(self._btn_rects["width"], Qt.AlignmentFlag.AlignCenter, "全" if self.full_width else "半")
 
-        p.setPen(blue_icon if self.is_chinese else active_purple)
-        p.drawText(self._btn_rects["mode"], Qt.AlignmentFlag.AlignCenter, "中" if self.is_chinese else "英")
+        if self.capslock and self.enabled:
+            caps_pill = self._btn_rects["mode"].adjusted(2.0, 2.0, -2.0, -2.0)
+            p.save()
+            p.setBrush(QColor(56, 189, 248, 76) if is_zodiac else QColor(236, 72, 153, 84))
+            p.setPen(QPen(QColor(253, 230, 138, 215) if is_zodiac else QColor(253, 224, 71, 215), 1.0))
+            p.drawRoundedRect(caps_pill, 4.5, 4.5)
+            p.setFont(self._font_caps)
+            p.setPen(QColor(253, 230, 138) if is_zodiac else QColor(253, 224, 71))
+            p.drawText(self._btn_rects["mode"], Qt.AlignmentFlag.AlignCenter, "A")
+            p.restore()
+        else:
+            p.setPen(blue_icon if self.is_chinese else active_purple)
+            p.drawText(self._btn_rects["mode"], Qt.AlignmentFlag.AlignCenter, "中" if self.is_chinese else "英")
 
+        effective_cn_punct = self.cn_punct and not self.capslock
         self._draw_punct_icon(
-            p, self._btn_rects["punct"], self.cn_punct, blue_icon if self.cn_punct else active_purple
+            p, self._btn_rects["punct"], effective_cn_punct, blue_icon if effective_cn_punct else active_purple
         )
 
         if not self.enabled:
@@ -390,7 +407,10 @@ class MiniStatusBar(QWidget):
             elif btn == "width":
                 self.toggle_full_width_clicked.emit()
             elif btn == "mode":
-                self.toggle_mode_clicked.emit()
+                if self.capslock:
+                    self.toggle_capslock_clicked.emit()
+                else:
+                    self.toggle_mode_clicked.emit()
             elif btn == "punct":
                 self.toggle_punct_clicked.emit()
         super().mouseReleaseEvent(event)

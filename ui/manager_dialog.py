@@ -1272,7 +1272,7 @@ class ManagerDialog(QDialog):
 
         self.chk_cn_punct = QCheckBox("启动时默认使用中文标点（打字时可按 Ctrl+. 随时切换中英标点）")
         self.chk_fuzzy = QCheckBox("启用常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing）")
-        self.chk_en_popup = QCheckBox("英文模式下输入前缀时弹出预输入记忆补全（按 Tab 一键补全上屏）")
+        self.chk_en_popup = QCheckBox("英文模式下输入前缀时弹出预输入记忆补全（默认关闭，开启后按 Tab 补全）")
 
         self.chk_cn_punct.toggled.connect(lambda v: self._on_instant_bool("cn_punct_default", v))
         self.chk_fuzzy.toggled.connect(lambda v: self._on_instant_bool("fuzzy_pinyin_enabled", v))

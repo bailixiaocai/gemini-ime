@@ -62,11 +62,14 @@ def normalize_theme(theme: str | None) -> str:
     return "dark"
 
 
+CURRENT_CONFIG_SCHEMA_VERSION = 2
+
 DEFAULT_CONFIG: dict = {
+    "config_schema_version": CURRENT_CONFIG_SCHEMA_VERSION,
     "theme": "dark",  # "dark" (Cosmic Catgirl Dark) | "gemini_dark" (Gemini Zodiac Starlight Dark)
     "layout": "horizontal",  # "horizontal" | "vertical"
     "animation_enabled": True,
-    "english_popup_enabled": True,
+    "english_popup_enabled": False,
     "auto_learn_enabled": True,
     "password_heuristic_enabled": True,
     "show_status_bar": True,
@@ -172,17 +175,29 @@ class ConfigManager:
         self.load()
 
     def load(self) -> dict:
+        migrated = False
         if os.path.exists(self.config_path):
             try:
                 with open(self.config_path, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
                 if isinstance(loaded, dict):
+                    loaded_ver = int(loaded.get("config_schema_version", 1) or 1)
                     self._merge_dict(self.data, loaded)
+                    if loaded_ver < CURRENT_CONFIG_SCHEMA_VERSION:
+                        # v2 migration: turn off English-mode popup by default (still toggleable in Settings)
+                        self.data["english_popup_enabled"] = False
+                        self.data["config_schema_version"] = CURRENT_CONFIG_SCHEMA_VERSION
+                        migrated = True
             except Exception:
                 pass
         # Keep autorun synced with actual registry state if file didn't explicitly exist
         self.data["autorun"] = get_autorun()
         self.data["theme"] = normalize_theme(self.data.get("theme"))
+        if migrated:
+            try:
+                self.save()
+            except Exception:
+                pass
         return self.data
 
     def _merge_dict(self, base: dict, override: dict) -> None:

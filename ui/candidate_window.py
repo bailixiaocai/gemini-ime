@@ -23,7 +23,11 @@ from PyQt6.QtWidgets import QMenu, QWidget
 
 from config import normalize_theme, resolve_sprite_path
 from engine.composer import Candidate
-from ui.win32_window import apply_no_activate_style, handle_no_activate_native_event
+from ui.win32_window import (
+    apply_no_activate_style,
+    ensure_topmost_no_activate,
+    handle_no_activate_native_event,
+)
 
 
 def draw_gemini_star(painter: QPainter, cx: float, cy: float, r: float, color1: QColor, color2: QColor) -> None:
@@ -320,6 +324,7 @@ class CandidateWindow(QWidget):
             self._position_near_caret(eff_caret)
         if not self.isVisible():
             self.show()
+        ensure_topmost_no_activate(int(self.winId()))
         self.update()
 
     def _find_expanded_page_for_global(self, global_idx: int) -> Optional[int]:

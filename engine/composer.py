@@ -62,7 +62,7 @@ class Composer:
         memory_store: MemoryStore,
         page_size: int = 5,
         cn_punct_default: bool = True,
-        english_popup_enabled: bool = True,
+        english_popup_enabled: bool = False,
         auto_learn_enabled: bool = True,
         password_heuristic_enabled: bool = True,
         numpad_mode: str = "raw_append",
@@ -74,6 +74,7 @@ class Composer:
         self.enabled: bool = True
         self.tsf_active: bool = True
         self.is_chinese: bool = True
+        self.capslock: bool = False
         self.cn_punct: bool = cn_punct_default
         self.full_width: bool = False
         self.english_popup_enabled: bool = english_popup_enabled
@@ -82,6 +83,7 @@ class Composer:
         self.numpad_mode: str = numpad_mode
         self.is_password_field: bool = False
         self.is_ignored_app: bool = False
+        self.is_elevated_app: bool = False
 
         self.composition: str = ""
         self.locked_segments: list[tuple[str, str]] = []  # [(word, py_slice), ...]
@@ -122,11 +124,18 @@ class Composer:
 
     @property
     def en_popup_visible(self) -> bool:
-        return (not self.is_chinese) and self.english_popup_enabled and bool(self.candidates)
+        return (not self.is_chinese) and (not self.capslock) and self.english_popup_enabled and bool(self.candidates)
 
     @property
     def popup_visible(self) -> bool:
-        if not self.enabled or not self.tsf_active or self.is_password_field or self.is_ignored_app:
+        if (
+            not self.enabled
+            or not self.tsf_active
+            or self.capslock
+            or self.is_password_field
+            or self.is_ignored_app
+            or self.is_elevated_app
+        ):
             return False
         if self.is_chinese:
             return bool(self.composition or self.locked_segments)
@@ -299,7 +308,7 @@ class Composer:
         return merged
 
     def _learn_text(self, text: str) -> None:
-        if not self.auto_learn_enabled or self.is_password_field or self.is_ignored_app:
+        if not self.auto_learn_enabled or self.is_password_field or self.is_ignored_app or self.is_elevated_app:
             return
         self.memory_store.record_text(
             text,
@@ -390,11 +399,41 @@ class Composer:
             self.expanded_selected_global = 0
         self._notify()
 
-    def set_context_flags(self, is_password: bool, is_ignored: bool) -> None:
-        changed = (self.is_password_field != is_password) or (self.is_ignored_app != is_ignored)
+    def set_capslock(self, active: bool) -> ComposerAction:
+        """Sync system CapsLock state: turning ON commits/clears composition and switches to native uppercase."""
+        active_b = bool(active)
+        if self.capslock == active_b:
+            return ComposerAction(consumed=False, state_changed=False)
+        self.capslock = active_b
+        commit = ""
+        if active_b:
+            if self.is_chinese and (self.composition or self.locked_segments):
+                commit = self.locked_text + self.composition
+                self._learn_text(commit)
+                self.composition = ""
+                self.locked_segments = []
+                self.candidates = []
+                self.page_index = 0
+                self.selected_index = 0
+                self.expanded = False
+                self.expanded_selected_global = 0
+            elif not self.is_chinese:
+                self.flush_en_buffer()
+        self._notify()
+        return ComposerAction(commit_text=commit, consumed=False, state_changed=True)
+
+    def set_context_flags(self, is_password: bool, is_ignored: bool, is_elevated: bool = False) -> None:
+        changed = (
+            (self.is_password_field != is_password)
+            or (self.is_ignored_app != is_ignored)
+            or (self.is_elevated_app != is_elevated)
+        )
         self.is_password_field = is_password
         self.is_ignored_app = is_ignored
-        if (is_password or is_ignored) and (self.composition or self.locked_segments or self.en_buffer or self.candidates):
+        self.is_elevated_app = is_elevated
+        if (is_password or is_ignored or is_elevated) and (
+            self.composition or self.locked_segments or self.en_buffer or self.candidates
+        ):
             self.composition = ""
             self.locked_segments = []
             self.en_buffer = ""
@@ -466,7 +505,7 @@ class Composer:
         if cand.is_memory:
             self.memory_store.boost_memory(cand.text)
         else:
-            py_key = cand.py_joined or self.composition[: cand.consume_len]
+            py_key = cand.py_joined or self.composition[: cand.consume_len].lower()
             self.memory_store.boost_pinyin_word(cand.text, py_key)
 
         consumed_len = max(1, min(len(self.composition), cand.consume_len or len(self.composition)))
@@ -492,7 +531,7 @@ class Composer:
 
         # Finished full composition: commit locked segments + final segment together
         full_phrase = self.locked_text + cand.text
-        full_raw_py = self.locked_py + self.composition
+        full_raw_py = (self.locked_py + self.composition).lower()
         was_segmented = bool(self.locked_segments)
         self.locked_segments = []
         self.composition = ""
@@ -634,7 +673,14 @@ class Composer:
         shift: bool = False,
     ) -> ComposerAction:
         """Process a key event and return what to commit/consume."""
-        if not self.enabled or not self.tsf_active or self.is_password_field or self.is_ignored_app:
+        if (
+            not self.enabled
+            or not self.tsf_active
+            or self.capslock
+            or self.is_password_field
+            or self.is_ignored_app
+            or self.is_elevated_app
+        ):
             return ComposerAction(consumed=False, state_changed=False)
 
         # Ctrl+Shift+1..5 forgets a memory candidate on current page
@@ -713,9 +759,9 @@ class Composer:
         return ComposerAction(consumed=False, state_changed=False)
 
     def _handle_chinese_key(self, key_name: str, char: str, shift: bool = False) -> ComposerAction:
-        # Handle letter input (preserve case inside alphanumeric composition)
+        # Handle letter input (preserve typed case so Enter commits exact English while Space commits Chinese)
         if char and "a" <= char.lower() <= "z" and len(char) == 1:
-            self.composition += char if self._is_alnum_composition() else char.lower()
+            self.composition += char
             self._refresh_candidates()
             self._notify()
             return ComposerAction(consumed=True, state_changed=True)

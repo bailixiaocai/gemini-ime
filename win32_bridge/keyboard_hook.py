@@ -208,6 +208,21 @@ def _is_key_down(vk: int) -> bool:
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
+def is_capslock_on() -> bool:
+    """Return True when system CapsLock toggle state is ON."""
+    return bool(user32.GetKeyState(VK_CAPITAL) & 1)
+
+
+def toggle_capslock() -> None:
+    """Synthesize a CapsLock key press to toggle system CapsLock cleanly."""
+    arr = (INPUT * 2)()
+    arr[0].type = INPUT_KEYBOARD
+    arr[0].ki = KEYBDINPUT(VK_CAPITAL, 0, 0, 0, INJECTED_TAG)
+    arr[1].type = INPUT_KEYBOARD
+    arr[1].ki = KEYBDINPUT(VK_CAPITAL, 0, KEYEVENTF_KEYUP, 0, INJECTED_TAG)
+    user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+
+
 _NUMPAD_OPS = {
     VK_MULTIPLY: "*",
     VK_ADD: "+",
@@ -286,12 +301,14 @@ def send_backspaces(count: int) -> None:
 class HookSnapshot:
     enabled: bool = True
     is_chinese: bool = True
+    capslock: bool = False
     cn_punct: bool = True
     full_width: bool = False
     has_composition: bool = False
     en_popup_visible: bool = False
     is_password_field: bool = False
     is_ignored_app: bool = False
+    is_elevated_app: bool = False
 
 
 class KeyboardMouseHook:
@@ -309,7 +326,17 @@ class KeyboardMouseHook:
         self._mouse_proc = None
         self._shift_solo = False
         self._shift_down_ts = 0.0
+        self._caps_key_down = False
+        self._caps_override: Optional[bool] = None
+        self._caps_override_ts: float = 0.0
         self._running = False
+
+    def _effective_capslock(self) -> bool:
+        if self._caps_override is not None:
+            if (time.monotonic() - self._caps_override_ts) < 0.25:
+                return self._caps_override
+            self._caps_override = None
+        return is_capslock_on()
 
     def update_snapshot(self, snap: HookSnapshot) -> None:
         self._snapshot = snap
@@ -381,6 +408,21 @@ class KeyboardMouseHook:
         is_up = wParam in (WM_KEYUP, WM_SYSKEYUP)
         snap = self._snapshot
 
+        # Track CapsLock press/release to immediately sync uppercase mode & status bar 'A'
+        if vk == VK_CAPITAL:
+            if is_down:
+                self._shift_solo = False
+                if not self._caps_key_down:
+                    self._caps_key_down = True
+                    new_caps = not is_capslock_on()
+                    self._caps_override = new_caps
+                    self._caps_override_ts = time.monotonic()
+                    self._emit("capslock_changed", new_caps)
+            elif is_up:
+                self._caps_key_down = False
+                self._emit("capslock_sync", None)
+            return user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
+
         # Track Shift solo tap for Chinese/English toggle
         if vk in (VK_SHIFT, VK_LSHIFT, VK_RSHIFT):
             if is_down:
@@ -390,7 +432,13 @@ class KeyboardMouseHook:
             elif is_up:
                 if self._shift_solo and (time.monotonic() - self._shift_down_ts) < 0.45:
                     self._shift_solo = False
-                    if snap.enabled and not snap.is_password_field and not snap.is_ignored_app:
+                    if (
+                        snap.enabled
+                        and not self._effective_capslock()
+                        and not snap.is_password_field
+                        and not snap.is_ignored_app
+                        and not snap.is_elevated_app
+                    ):
                         self._emit("toggle_mode", None)
                 self._shift_solo = False
             return user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
@@ -413,7 +461,7 @@ class KeyboardMouseHook:
             self._emit("toggle_enabled", None)
             return 1
 
-        if not snap.enabled or snap.is_password_field or snap.is_ignored_app:
+        if not snap.enabled or snap.is_password_field or snap.is_ignored_app or snap.is_elevated_app:
             return user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
 
         # Ctrl+. toggles Chinese/English punctuation
@@ -434,7 +482,11 @@ class KeyboardMouseHook:
                 self._emit("flush_en", None)
             return user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
 
-        capslock = bool(user32.GetKeyState(VK_CAPITAL) & 1)
+        capslock = self._effective_capslock()
+        if capslock:
+            # CapsLock ON: pass through directly for native uppercase letters and English half-width punctuation
+            return user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
+
         key_name, ch = _decode_vk(vk, shift, capslock)
 
         if snap.is_chinese:
