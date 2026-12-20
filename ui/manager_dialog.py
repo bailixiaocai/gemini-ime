@@ -1270,15 +1270,16 @@ class ManagerDialog(QDialog):
         row_np.addWidget(self.numpad_combo, 1)
         in_lay.addLayout(row_np)
 
-        self.chk_cn_punct = QCheckBox("启动时默认使用中文标点（打字时可按 Ctrl+. 随时切换中英标点）")
+        lbl_punct_info = QLabel("标点符号自动跟随模式：中文模式固定使用中文标点（，。），英文 / 大写模式固定使用英文标点（,.）")
+        lbl_punct_info.setObjectName("mutedText")
         self.chk_fuzzy = QCheckBox("启用常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing）")
         self.chk_en_popup = QCheckBox("英文模式下输入前缀时弹出预输入记忆补全（默认关闭，开启后按 Tab 补全）")
 
-        self.chk_cn_punct.toggled.connect(lambda v: self._on_instant_bool("cn_punct_default", v))
         self.chk_fuzzy.toggled.connect(lambda v: self._on_instant_bool("fuzzy_pinyin_enabled", v))
         self.chk_en_popup.toggled.connect(lambda v: self._on_instant_bool("english_popup_enabled", v))
 
-        for c in (self.chk_cn_punct, self.chk_fuzzy, self.chk_en_popup):
+        in_lay.addWidget(lbl_punct_info)
+        for c in (self.chk_fuzzy, self.chk_en_popup):
             in_lay.addWidget(c)
         layout.addWidget(in_card)
 
@@ -1438,7 +1439,7 @@ class ManagerDialog(QDialog):
             ("候选词上一页 / 下一页", "展开面板同样支持按键翻屏与滚轮翻页", ["- / ="]),
             ("展开 / 收起更多候选", "铺开最多 200 个候选词，支持方向键导航", ["左键 ≡"]),
             ("打开设置与词库中心", "也可点击悬浮状态条衣架图标进入", ["右键 ≡"]),
-            ("切换中 / 英文标点", "如 ，。？！ 与 ,.?! 实时互切", ["Ctrl", "."]),
+            ("切换大写直出模式", "开启后状态栏显示高亮 A，字母直出大写且标点走英文半角", ["CapsLock"]),
             ("全局暂停 / 恢复拦截", "游戏或纯英文编码时一键静默放行", ["Ctrl", "Space"]),
             ("忘掉当前页某条记忆", "无需打开词库表，当场清除错误记忆", ["Ctrl", "Shift", "1~5"]),
             ("切换系统输入法列表", "与搜狗、微软拼音等系统键盘无缝切换", ["Win", "Space"]),
@@ -1784,9 +1785,8 @@ class ManagerDialog(QDialog):
             if idx_n >= 0:
                 self.numpad_combo.setCurrentIndex(idx_n)
 
-            self.chk_cn_punct.setChecked(bool(self.config.get("cn_punct_default", True)))
             self.chk_fuzzy.setChecked(bool(self.config.get("fuzzy_pinyin_enabled", False)))
-            self.chk_en_popup.setChecked(bool(self.config.get("english_popup_enabled", True)))
+            self.chk_en_popup.setChecked(bool(self.config.get("english_popup_enabled", False)))
             self.chk_status_bar.setChecked(bool(self.config.get("show_status_bar", True)))
             self.chk_tray_icon.setChecked(bool(self.config.get("show_tray_icon", False)))
             self.chk_autorun.setChecked(bool(self.config.get("autorun", False)))

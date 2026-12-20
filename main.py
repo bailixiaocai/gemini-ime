@@ -139,7 +139,6 @@ class GeminiIMEApp:
 
         self.status_bar.toggle_mode_clicked.connect(self._on_toggle_mode)
         self.status_bar.toggle_capslock_clicked.connect(self._on_toggle_capslock)
-        self.status_bar.toggle_punct_clicked.connect(self._on_toggle_punct)
         self.status_bar.toggle_full_width_clicked.connect(self._on_toggle_full_width)
         self.status_bar.toggle_theme_clicked.connect(self._on_toggle_theme)
         self.status_bar.theme_selected.connect(self._on_select_theme)
@@ -159,10 +158,6 @@ class GeminiIMEApp:
         sprites = self.config.get("custom_sprites", {})
 
         self.composer.page_size = max(3, min(9, int(self.config.get("page_size", 5))))
-        cn_def = bool(self.config.get("cn_punct_default", True))
-        if cn_def != self._last_cn_punct_default:
-            self._last_cn_punct_default = cn_def
-            self.composer.cn_punct = cn_def
         self.composer.english_popup_enabled = bool(self.config.get("english_popup_enabled", False))
         self.composer.auto_learn_enabled = bool(self.config.get("auto_learn_enabled", True))
         self.composer.password_heuristic_enabled = bool(

@@ -127,6 +127,33 @@ class TestGeminiUISmoke(unittest.TestCase):
             self.assertEqual(len(caps_clicks), 1)
             self.assertEqual(len(mode_clicks), 0)
 
+            # Bottom-right punctuation cell is read-only status display: clicking does not emit toggle_punct_clicked
+            punct_clicks: list[bool] = []
+            bar.toggle_punct_clicked.connect(lambda: punct_clicks.append(True))
+            punct_pt = bar._btn_rects["punct"].center()
+            self.assertEqual(bar._hit_btn(punct_pt.toPoint()), "")
+            bar.mousePressEvent(
+                QMouseEvent(
+                    QEvent.Type.MouseButtonPress,
+                    punct_pt,
+                    punct_pt,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+            )
+            bar.mouseReleaseEvent(
+                QMouseEvent(
+                    QEvent.Type.MouseButtonRelease,
+                    punct_pt,
+                    punct_pt,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+            )
+            self.assertEqual(len(punct_clicks), 0)
+
             bar.update_status(
                 enabled=False, is_chinese=False, cn_punct=False, theme="gemini_dark", full_width=True, capslock=False
             )

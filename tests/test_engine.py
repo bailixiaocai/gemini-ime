@@ -149,10 +149,32 @@ class TestGeminiIMEEngine(unittest.TestCase):
         self.assertEqual(self.composer.handle_key('"', '"').commit_text, "“")
         self.assertEqual(self.composer.handle_key('"', '"').commit_text, "”")
 
-        # Toggle punctuation off -> passthrough ASCII
-        self.composer.toggle_punctuation()
-        act = self.composer.handle_key(",", ",")
-        self.assertFalse(act.consumed)
+        # Punctuation is strictly bound to Chinese/English/CapsLock mode (toggle_punctuation does not override)
+        self.assertTrue(self.composer.toggle_punctuation())
+        self.assertTrue(self.composer.cn_punct)
+        self.assertEqual(self.composer.handle_key(".", ".").commit_text, "。")
+
+        # Switching to English mode strictly binds punctuation to English ',.' (passthrough ASCII)
+        self.composer.toggle_mode()
+        self.assertFalse(self.composer.is_chinese)
+        self.assertFalse(self.composer.cn_punct)
+        self.assertFalse(self.composer.toggle_punctuation())
+        act_en = self.composer.handle_key(".", ".")
+        self.assertFalse(act_en.consumed)
+
+        # Switching back to Chinese mode restores Chinese '，。' automatically
+        self.composer.toggle_mode()
+        self.assertTrue(self.composer.is_chinese)
+        self.assertTrue(self.composer.cn_punct)
+        self.assertEqual(self.composer.handle_key(".", ".").commit_text, "。")
+
+        # CapsLock ON binds punctuation to English ',.' and CapsLock OFF restores Chinese '，。'
+        self.composer.set_capslock(True)
+        self.assertFalse(self.composer.cn_punct)
+        self.assertFalse(self.composer.handle_key(".", ".").consumed)
+        self.composer.set_capslock(False)
+        self.assertTrue(self.composer.cn_punct)
+        self.assertEqual(self.composer.handle_key(".", ".").commit_text, "。")
 
     def test_colloquial_initials_mixed_dynamic_and_typo_correction(self) -> None:
         # Colloquial initials: mfy -> 没反应, bzd -> 不知道

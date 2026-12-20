@@ -75,7 +75,6 @@ class Composer:
         self.tsf_active: bool = True
         self.is_chinese: bool = True
         self.capslock: bool = False
-        self.cn_punct: bool = cn_punct_default
         self.full_width: bool = False
         self.english_popup_enabled: bool = english_popup_enabled
         self.auto_learn_enabled: bool = auto_learn_enabled
@@ -98,6 +97,15 @@ class Composer:
         self._double_quote_open: bool = True
         self._single_quote_open: bool = True
         self.on_state_change: Optional[Callable[[], None]] = None
+
+    @property
+    def cn_punct(self) -> bool:
+        """Punctuation is strictly bound to mode: Chinese -> '，。', English / CapsLock -> ',.'."""
+        return self.is_chinese and not self.capslock
+
+    @cn_punct.setter
+    def cn_punct(self, _value: bool) -> None:
+        pass
 
     @property
     def locked_text(self) -> str:
@@ -369,8 +377,7 @@ class Composer:
         return ComposerAction(commit_text=commit, consumed=False, state_changed=True)
 
     def toggle_punctuation(self) -> bool:
-        self.cn_punct = not self.cn_punct
-        self._notify()
+        """Punctuation is strictly bound to Chinese/English/CapsLock mode and cannot be toggled independently."""
         return self.cn_punct
 
     def toggle_full_width(self) -> bool:

@@ -321,6 +321,8 @@ class MiniStatusBar(QWidget):
             hover_fill = QColor(167, 139, 250, 52)
 
         for key, rect in self._btn_rects.items():
+            if key == "punct":
+                continue
             if self._hover_btn == key:
                 p.save()
                 p.setPen(Qt.PenStyle.NoPen)
@@ -348,7 +350,7 @@ class MiniStatusBar(QWidget):
             p.setPen(blue_icon if self.is_chinese else active_purple)
             p.drawText(self._btn_rects["mode"], Qt.AlignmentFlag.AlignCenter, "中" if self.is_chinese else "英")
 
-        effective_cn_punct = self.cn_punct and not self.capslock
+        effective_cn_punct = self.is_chinese and not self.capslock
         self._draw_punct_icon(
             p, self._btn_rects["punct"], effective_cn_punct, blue_icon if effective_cn_punct else active_purple
         )
@@ -364,6 +366,8 @@ class MiniStatusBar(QWidget):
 
     def _hit_btn(self, pos: QPoint) -> str:
         for name, rect in self._btn_rects.items():
+            if name == "punct":
+                continue
             if rect.contains(pos.x(), pos.y()):
                 return name
         return ""
@@ -411,8 +415,6 @@ class MiniStatusBar(QWidget):
                     self.toggle_capslock_clicked.emit()
                 else:
                     self.toggle_mode_clicked.emit()
-            elif btn == "punct":
-                self.toggle_punct_clicked.emit()
         super().mouseReleaseEvent(event)
 
     def _show_context_menu(self, global_pos: QPoint) -> None:

@@ -464,11 +464,6 @@ class KeyboardMouseHook:
         if not snap.enabled or snap.is_password_field or snap.is_ignored_app or snap.is_elevated_app:
             return user32.CallNextHookEx(self._kbd_hook, nCode, wParam, lParam)
 
-        # Ctrl+. toggles Chinese/English punctuation
-        if ctrl and not alt and not shift and vk == VK_OEM_PERIOD:
-            self._emit("toggle_punct", None)
-            return 1
-
         # Ctrl+Shift+1..5 forgets memory candidate when popup is shown
         if ctrl and shift and not alt and (0x31 <= vk <= 0x35):
             if snap.has_composition or snap.en_popup_visible:

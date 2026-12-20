@@ -29,7 +29,8 @@ class TrayManager(QSystemTrayIcon):
         self.menu = QMenu()
         self.act_enabled = QAction("启用输入法 (Ctrl+Space)", self.menu)
         self.act_mode = QAction("切换中/英文 (Shift)", self.menu)
-        self.act_punct = QAction("切换中/英标点 (Ctrl+.)", self.menu)
+        self.act_punct = QAction("标点：中文 ，。 / 英文 ,.", self.menu)
+        self.act_punct.setEnabled(False)
         self.act_bar = QAction("显示迷你状态条", self.menu)
 
         self.theme_menu = QMenu("切换主题", self.menu)
@@ -51,7 +52,6 @@ class TrayManager(QSystemTrayIcon):
 
         self.act_enabled.triggered.connect(on_toggle_enabled)
         self.act_mode.triggered.connect(on_toggle_mode)
-        self.act_punct.triggered.connect(on_toggle_punct)
         self.act_bar.triggered.connect(on_toggle_status_bar)
         self.act_manager.triggered.connect(on_open_manager)
         self.act_quit.triggered.connect(on_quit)
@@ -77,7 +77,7 @@ class TrayManager(QSystemTrayIcon):
     def sync_labels(self, enabled: bool, is_chinese: bool, cn_punct: bool, bar_visible: bool, theme: str) -> None:
         self.act_enabled.setText("暂停输入法 (Ctrl+Space)" if enabled else "恢复输入法 (Ctrl+Space)")
         self.act_mode.setText(f"当前：{'中文' if is_chinese else '英文'}（点击切换）")
-        self.act_punct.setText(f"当前：{'中文标点' if cn_punct else '英文标点'}（点击切换）")
+        self.act_punct.setText(f"标点：{'中文 ，。' if (is_chinese and cn_punct) else '英文 ,.'}（随模式自动切换）")
         self.act_bar.setText("隐藏迷你状态条" if bar_visible else "显示迷你状态条")
         self.act_theme_dark.setChecked(theme != "gemini_dark")
         self.act_theme_zodiac.setChecked(theme == "gemini_dark")
